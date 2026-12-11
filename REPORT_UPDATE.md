@@ -36,7 +36,7 @@ of the class and expose a register a teacher can review and export.
 
 | Conflict | Decision taken | Evidence |
 |---|---|---|
-| Accuracy vs speed | 3-scale YuNet detection + SFace; 141 ms/photo detection, 9.1 ms/face embedding | `runs/latency.csv` |
+| Accuracy vs speed | 3-scale YuNet detection + SFace; 133 ms/photo detection, 8.4 ms/face embedding | `runs/latency.csv` |
 | Security vs convenience | Accept at 0.48, flag 0.48–0.55 for review | `runs/ablation.csv` |
 | Privacy vs utility | Embeddings only; no raw images in the DB; attendance history kept but anonymised on delete | `templates`, `audit_log` schema |
 | Fairness vs automation | Unknown faces rejected rather than guessed; uncertain matches routed to a human | 8/8 unknown rejected, 0 wrong identities in 4 conditions |
@@ -178,12 +178,14 @@ the test set has no labelled subgroup metadata.
 
 | Stage | Mean | p95 | Samples |
 |---|---|---|---|
-| Detect (3 scales, per photo) | 141.11 ms | 176.61 ms | 10 photos |
-| Embed (per face) | 9.11 ms | 10.15 ms | 44 faces |
-| Match (per face) | 0.04 ms | 0.06 ms | 44 faces |
+| Detect (3 scales, per photo) | 133.34 ms | 168.35 ms | 10 photos |
+| Embed (per face) | 8.38 ms | 8.90 ms | 44 faces |
+| Match (per face) | 0.04 ms | 0.05 ms | 44 faces |
 
-A 12-face photo costs ~250 ms after decoding; the rest of the UI time is upload
-and JPEG encoding. Webcam blink capture takes ~1.3 s for 8 frames plus 1.1 s
+Latency is wall-clock on this machine and moves ±10% between runs; the sample
+counts are fixed.
+A 12-face photo costs ~235 ms after decoding; the rest of the UI time is upload
+and JPEG encoding. Webcam blink capture takes ~1.3 s for 8 frames plus ~1.1 s
 server-side scoring on the test machine (`runs/liveness_blink.csv`).
 
 ### 5.6 Liveness
@@ -192,10 +194,10 @@ server-side scoring on the test machine (`runs/liveness_blink.csv`).
 
 | Attack proxy | APCER | Note |
 |---|---|---|
-| Print (blur, grain, desaturate, JPEG 55) | 37.5% | Blur drops high-frequency texture |
+| Print (blur, grain, desaturate, JPEG 55) | 40.3% | Blur drops high-frequency texture |
 | Screen (moire, glare, JPEG 40) | 93.1% | **Fails**: resizing removes the moiré signal |
 | Replay (motion blur, JPEG 32) | 12.5% | Blur again |
-| Overall | 47.7% | BPCER 13.9%, 1.93 ms/face |
+| Overall | 48.6% | BPCER 13.9%, 1.5 ms/face |
 
 **Blink challenge** — 16 synthetic 8-frame bursts:
 
@@ -251,7 +253,7 @@ gap in the evaluation; see `BLOCKED.md`.
    claims. Small faces, glasses and darker skin under poor light are the known
    risk areas; the unknown-rejection rule converts some of that risk into missed
    marks rather than misidentification, which is the safer failure for attendance.
-6. **Liveness** shows the classic passive/active trade-off: LBP is 1.9 ms and
+6. **Liveness** shows the classic passive/active trade-off: LBP is ~1.5 ms and
    invisible to the user but weak on screens; blink is ~2.5 s and defeats static
    replay but is defeated by a blinking video.
 

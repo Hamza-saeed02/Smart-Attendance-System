@@ -80,3 +80,21 @@ Append-only log. Newest entries at the bottom.
 - Verified: `npm --prefix web run build` ok (236.6 kB); `smoke_api.py` 14/14;
   `smoke_ui.py` 11/11; DB still 4 sessions / 20 marks / 5 students afterwards.
 - Next: human-only items in BLOCKED.md; otherwise submission-ready.
+## 2026-12-12 — reproducibility pass + DoD check
+
+- `scripts/evaluate_liveness.py` now seeds NumPy before generating spoof
+  proxies: print APCER was drifting (37.5% -> 41.7% -> 40.3%) because paper
+  grain used an unseeded RNG. Seeded result: print 40.3%, screen 93.1%,
+  replay 12.5%, overall 48.6%, BPCER 13.9%.
+- `python scripts/evaluate_all.py` re-run end to end: exit 0; EER 0.00% @0.48,
+  clean 64/64, blur 53/64, dark 64/64, downscale 57/64, detect 133.34 ms,
+  embed 8.38 ms, match 0.04 ms; blink 7/8 live proxies pass, 8/8 replay
+  rejected.
+- Docs synced to the current `runs/` files (README, REPORT_UPDATE 5.5/5.6/6).
+  Note added that wall-clock latency moves ~10% between runs.
+- Rebuilt web bundle (`npm --prefix web run build`), smoke_api 14/14,
+  smoke_ui 11/11 after the rebuild.
+
+Resume here: Definition of Done met except human-only items in BLOCKED.md —
+real spoof/liveness captures, in-browser interaction check, demo recording,
+consent forms, team contribution table.

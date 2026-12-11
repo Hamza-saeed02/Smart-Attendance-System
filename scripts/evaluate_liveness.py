@@ -168,6 +168,10 @@ def main():
     parser.add_argument("--limit", type=int, default=15)
     args = parser.parse_args()
 
+    # Proxy generation adds paper grain, so seed it: the spoof set (and the
+    # reported APCER) must be identical on every run.
+    np.random.seed(0)
+
     RUNS.mkdir(exist_ok=True)
     liveness.reference_model()
 

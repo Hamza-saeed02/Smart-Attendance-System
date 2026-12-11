@@ -119,9 +119,9 @@ classroom_detector_dataset/   optional YOLO-format detector data (not used in th
 | Robustness: 45% brightness | 100% | 64 faces |
 | Robustness: 50% downscale | 89.1% | 64 faces |
 | Wrong-identity matches | 0 | all conditions |
-| Latency detect | 141 ms/photo | 10 photos |
-| Latency embed | 9.1 ms/face | 44 faces |
-| Liveness LBP BPCER / APCER | 13.9% / 47.7% | 72 real / 216 synthetic spoof faces |
+| Latency detect | 133 ms/photo | 10 photos |
+| Latency embed | 8.4 ms/face | 44 faces |
+| Liveness LBP BPCER / APCER | 13.9% / 48.6% | 72 real / 216 synthetic spoof faces |
 | Blink replay rejected | 8/8 | 16 synthetic sequences |
 
 Details and caveats: `REPORT_UPDATE.md`, raw data in `runs/summary.json`.
@@ -130,7 +130,7 @@ Liveness spoof samples are synthetic proxies — see `BLOCKED.md`.
 ## Hardware used
 
 Windows 11, Python 3.12.10, OpenCV 5.1 CPU build, Node 24.15.0.
-No GPU. Detection dominates runtime; embedding is ~9 ms per face.
+No GPU. Detection dominates runtime; embedding is ~8.4 ms per face.
 
 ## Privacy
 
