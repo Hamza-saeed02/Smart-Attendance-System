@@ -64,12 +64,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", help="single image to process")
     parser.add_argument("--dir", help="folder of images to process")
-    parser.add_argument("--threshold", type=float, default=0.45, help="cosine similarity cut-off")
+    parser.add_argument("--threshold", type=float, default=0.48, help="cosine similarity cut-off")
     parser.add_argument("--out", help="write results to this CSV")
     args = parser.parse_args()
 
     if not args.image and not args.dir:
-        parser.error("give --image or --dir")
+        args.dir = str(DATASET_ROOT / "test")
+        print(f"no input given - using {args.dir}")
 
     names, vectors = load_templates()
     recognizer = create_recognizer()

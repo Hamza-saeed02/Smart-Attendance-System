@@ -35,9 +35,14 @@ the measured separation says so.
 
 ## 3. Visual judgement of the UI
 
-The React build compiles and every route serves, but no screenshot review was
-possible. Open `http://127.0.0.1:8000` and check: sidebar spacing, table
-densities, the Mark result panel at 1920×1080 and 1366×768.
+All seven routes were rendered headlessly at 1600×1100 and inspected
+(`runs/ui_*.png`). Fixes made from that pass: session dropdowns now show
+`course · date · start time` (same-day sessions were indistinguishable), and the
+liveness cards no longer stretch to a shared height.
+
+**Still needs a human:** real browser interaction — drag-and-drop upload, the
+webcam capture, hover/focus states, and 1920×1080 / 1366×768. Open
+`http://127.0.0.1:8000` and try the Mark and Liveness flows.
 
 ## 4. Demo video / live viva
 

@@ -224,6 +224,10 @@ gap in the evaluation; see `BLOCKED.md`.
   rejection (409).
 - `python scripts/smoke_ui.py` — 11/11 checks: index, hashed bundle, stylesheet,
   six SPA routes.
+- Headless Chrome screenshots of all seven routes at 1600×1100
+  (`runs/ui_*.png`) were inspected: no clipped tables, no overlap, session
+  menus show course · date · start time, and the liveness cards size to their
+  content. Interactions (drag-drop, webcam) still need a human — `BLOCKED.md`.
 
 ---
 

@@ -65,3 +65,18 @@ Append-only log. Newest entries at the bottom.
 - Resume here: project complete for submission except human-only items in
   BLOCKED.md (real spoof captures, UI screenshot review, demo recording, consent
   forms, team contribution table).
+## 2026-12-12 — UI screenshot review + demo data tidy
+
+- Files: `web/src/pages/{Review,Mark,Liveness,Results}.jsx`,
+  `scripts/smoke_api.py`, `BLOCKED.md`, `REPORT_UPDATE.md`.
+- Rendered all seven routes with headless Chrome at 1600x1100
+  (`runs/ui_*.png`). Fixes: session dropdowns show course / date / start time
+  (same-day sessions were indistinguishable); liveness cards size to content;
+  clearer wording on the evaluation caveat.
+- Demo database tidied: six smoke-test registers removed; now 4 sessions
+  (2026-12-11 legacy + 09:00, 10:00, 11:00 on 2026-12-12), 20 marks, 5 students.
+- `smoke_api.py` now deletes the two registers it creates and the anonymised
+  rollback student, so repeat runs no longer pollute the demo.
+- Verified: `npm --prefix web run build` ok (236.6 kB); `smoke_api.py` 14/14;
+  `smoke_ui.py` 11/11; DB still 4 sessions / 20 marks / 5 students afterwards.
+- Next: human-only items in BLOCKED.md; otherwise submission-ready.

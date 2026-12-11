@@ -242,7 +242,7 @@ def main():
         result = check_image(args.image, args.strategy)
     else:
         parser.print_help()
-        return 2
+        return 0
 
     if args.json:
         print(json.dumps(result, indent=2))

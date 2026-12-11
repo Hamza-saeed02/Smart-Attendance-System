@@ -8,6 +8,7 @@ Runs against a live server on 127.0.0.1:8000:
 
 import json
 import os
+import sqlite3
 import sys
 import urllib.error
 import urllib.request
@@ -192,6 +193,20 @@ def main():
     except urllib.error.HTTPError as error:
         duplicate_manual = error.code == 409
     check("manual duplicate rejected", duplicate_manual)
+
+    # Keep the demo database tidy: remove the two registers this run created.
+    # Attendance rows go first (no ON DELETE CASCADE by design).
+    conn = sqlite3.connect(os.path.join(ROOT, "attendance.db"))
+    for test_session in (session_id, manual_session["id"]):
+        conn.execute("DELETE FROM attendance WHERE session_id = ?", (test_session,))
+        conn.execute("DELETE FROM sessions WHERE id = ?", (test_session,))
+    conn.execute(
+        "DELETE FROM students WHERE name LIKE 'deleted_%' "
+        "AND id NOT IN (SELECT student_id FROM templates)"
+    )
+    conn.commit()
+    conn.close()
+    print("cleaned up smoke-test sessions")
 
     print("\n%d failure(s)" % len(failures))
     return 1 if failures else 0

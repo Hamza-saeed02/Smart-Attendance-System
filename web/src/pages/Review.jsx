@@ -4,6 +4,11 @@ import { api } from '../api'
 import { useToast } from '../components/Toast'
 import { Confidence, Empty, Spinner, StatusBadge } from '../components/ui'
 
+const sessionLabel = (session) =>
+  `${session.course_code} · ${session.date}${
+    session.start_time ? ` ${session.start_time.slice(0, 5)}` : ''
+  }`
+
 export default function Review() {
   const { push } = useToast()
   const [rows, setRows] = useState([])
@@ -121,7 +126,7 @@ export default function Review() {
                 <option value="">All sessions</option>
                 {sessions.map((session) => (
                   <option key={session.id} value={session.id}>
-                    {session.course_code} · {session.date}
+                    {sessionLabel(session)}
                   </option>
                 ))}
               </select>
@@ -220,7 +225,7 @@ export default function Review() {
                 <option value="">Select session</option>
                 {sessions.map((session) => (
                   <option key={session.id} value={session.id}>
-                    {session.course_code} · {session.date}
+                    {sessionLabel(session)}
                   </option>
                 ))}
               </select>

@@ -151,7 +151,7 @@ export default function Mark() {
                 {sessions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.course_code} · {item.date}
-                    {item.start_time ? ` ${item.start_time}` : ''} · {item.marks} marked
+                    {item.start_time ? ` ${item.start_time.slice(0, 5)}` : ''} · {item.marks} marked
                   </option>
                 ))}
               </select>

@@ -177,9 +177,9 @@ export default function Results() {
       <SectionNote>
         These numbers come from {genuine + impostor} pairs over 15 photos and 5 identities. With a
         population this small, 0% EER is an upper bound, not deployment evidence: FAR grows with
-        the number of enrolled students, and some test photos share a session with enrollment
-        photos. Re-run <code className="font-mono">python scripts/calibrate.py</code> after adding
-        data.
+        the number of enrolled students, and some test photos were taken in the same photo shoot
+        as enrollment photos. Re-run <code className="font-mono">python scripts/calibrate.py</code>
+        after adding data.
       </SectionNote>
     </div>
   )

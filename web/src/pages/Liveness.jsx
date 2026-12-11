@@ -197,7 +197,7 @@ export default function Liveness() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-2 items-start gap-6">
         <section className="card">
           <div className="card-head">
             <div>
