@@ -31,39 +31,19 @@ from common import (
     embed_face,
     read_image,
 )
+from db import init
 
 DB_PATH = ROOT / "attendance.db"
 SKIP = {"test", "_crops", "_clusters", "_duplicates"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 MIN_FACE = 60
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS students (
-    id     INTEGER PRIMARY KEY,
-    name   TEXT UNIQUE NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS templates (
-    id         INTEGER PRIMARY KEY,
-    student_id INTEGER NOT NULL REFERENCES students(id),
-    vector     BLOB NOT NULL,
-    source     TEXT NOT NULL,
-    face_width INTEGER,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT
-);
-"""
-
-
 def open_db(rebuild: bool):
     if rebuild and DB_PATH.exists():
         DB_PATH.unlink()
+    init(DB_PATH)
     conn = sqlite3.connect(DB_PATH)
-    conn.executescript(SCHEMA)
+    conn.row_factory = sqlite3.Row
     return conn
 
 
@@ -125,6 +105,13 @@ def main():
                 skipped.append(f"{image_path.name} ({len(faces)} faces, kept largest)")
 
             vector = embed_face(recognizer, image, face)
+            existing = conn.execute(
+                "SELECT 1 FROM templates WHERE student_id = ? AND source = ?",
+                (student_id, str(image_path.relative_to(ROOT))),
+            ).fetchone()
+            if existing:
+                skipped.append(f"{image_path.name} (already enrolled)")
+                continue
             conn.execute(
                 "INSERT INTO templates(student_id, vector, source, face_width, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",

@@ -1,0 +1,170 @@
+"""Database schema and helpers shared by the CLI scripts and the API."""
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DB_PATH = ROOT / "attendance.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS students (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT UNIQUE NOT NULL,
+    created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+    id         INTEGER PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id),
+    vector     BLOB NOT NULL,
+    source     TEXT NOT NULL,
+    face_width INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS courses (
+    id         INTEGER PRIMARY KEY,
+    code       TEXT UNIQUE NOT NULL,
+    title      TEXT,
+    teacher    TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id         INTEGER PRIMARY KEY,
+    course_id  INTEGER NOT NULL REFERENCES courses(id),
+    date       TEXT NOT NULL,
+    start_time TEXT,
+    room       TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(course_id, date, start_time)
+);
+
+CREATE TABLE IF NOT EXISTS attendance (
+    id          INTEGER PRIMARY KEY,
+    student_id  INTEGER NOT NULL REFERENCES students(id),
+    course      TEXT NOT NULL,
+    session     TEXT NOT NULL,
+    marked_at   TEXT NOT NULL,
+    confidence  REAL NOT NULL,
+    status      TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    session_id  INTEGER REFERENCES sessions(id),
+    UNIQUE(student_id, course, session)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id        INTEGER PRIMARY KEY,
+    at        TEXT NOT NULL,
+    actor     TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    detail    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def connect(path=DB_PATH):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def audit(conn, action, detail="", actor="system"):
+    conn.execute(
+        "INSERT INTO audit_log(at, actor, action, detail) VALUES (?, ?, ?, ?)",
+        (now(), actor, action, detail),
+    )
+
+
+def _column_exists(conn, table, column):
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return any(row[1] == column for row in rows)
+
+
+def init(path=DB_PATH, seed=True):
+    """Create or upgrade the schema. Safe to run repeatedly."""
+    conn = connect(path)
+    conn.executescript(SCHEMA)
+
+    if not _column_exists(conn, "attendance", "session_id"):
+        conn.execute("ALTER TABLE attendance ADD COLUMN session_id INTEGER REFERENCES sessions(id)")
+    if not _column_exists(conn, "students", "created_at"):
+        conn.execute("ALTER TABLE students ADD COLUMN created_at TEXT")
+
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2')"
+    )
+
+    if seed:
+        existing = conn.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
+        if existing == 0:
+            conn.execute(
+                "INSERT INTO courses(code, title, teacher, created_at) VALUES (?, ?, ?, ?)",
+                ("AI", "Artificial Intelligence", "Course Instructor", now()),
+            )
+
+    # Backfill courses/sessions for attendance rows created before P0.
+    rows = conn.execute(
+        "SELECT DISTINCT course, session FROM attendance WHERE session_id IS NULL"
+    ).fetchall()
+    for row in rows:
+        course_id = ensure_course(conn, row["course"])
+        session_id = ensure_session(conn, course_id, row["session"])
+        conn.execute(
+            "UPDATE attendance SET session_id = ? WHERE course = ? AND session = ?",
+            (session_id, row["course"], row["session"]),
+        )
+
+    conn.commit()
+    conn.close()
+
+
+def ensure_course(conn, code, title=None, teacher=None):
+    row = conn.execute("SELECT id FROM courses WHERE code = ?", (code,)).fetchone()
+    if row:
+        return row["id"]
+    cursor = conn.execute(
+        "INSERT INTO courses(code, title, teacher, created_at) VALUES (?, ?, ?, ?)",
+        (code, title or code, teacher, now()),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def ensure_session(conn, course_id, date, start_time=None, room=None):
+    row = conn.execute(
+        "SELECT id FROM sessions WHERE course_id = ? AND date = ? AND "
+        "COALESCE(start_time, '') = COALESCE(?, '')",
+        (course_id, date, start_time),
+    ).fetchone()
+    if row:
+        return row["id"]
+    cursor = conn.execute(
+        "INSERT INTO sessions(course_id, date, start_time, room, created_at) VALUES (?, ?, ?, ?, ?)",
+        (course_id, date, start_time, room, now()),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def resolve_session(conn, course_code, date):
+    """Course code + date -> (course_id, session_id), creating rows as needed."""
+    course_id = ensure_course(conn, course_code)
+    session_id = ensure_session(conn, course_id, date)
+    return course_id, session_id
+
+
+if __name__ == "__main__":
+    init()
+    print(f"schema ready: {DB_PATH}")

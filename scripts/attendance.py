@@ -1,53 +1,30 @@
 """Mark attendance from a photo and export the register.
 
-Rules implemented here:
+Rules:
   * one mark per student per course per session date (duplicates ignored)
   * faces below the threshold are never matched, they are reported as unknown
   * matches close to the threshold are marked but flagged for teacher review
   * every mark stores a timestamp, confidence and source image
 
 Usage:
-    python scripts/attendance.py --image dataset/test/2.jpeg --course "AI" --date 2026-12-11
+    python scripts/attendance.py --image dataset/test/2.jpeg --course AI --date 2026-12-11
     python scripts/attendance.py --export runs/attendance.csv
-    python scripts/attendance.py --review --course "AI" --date 2026-12-11
+    python scripts/attendance.py --review --course AI --date 2026-12-11
 """
 
 import argparse
 import csv
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
 from common import ROOT, create_recognizer, detect_faces, embed_face, read_image
-
-DB_PATH = ROOT / "attendance.db"
-RUNS = ROOT / "runs"
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+from db import audit, connect, init, now, resolve_session
 
 ACCEPT = 0.48       # below this -> unknown
 REVIEW_BAND = 0.07  # 0.48 .. 0.55 -> mark but flag for review
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS attendance (
-    id          INTEGER PRIMARY KEY,
-    student_id  INTEGER NOT NULL REFERENCES students(id),
-    course      TEXT NOT NULL,
-    session     TEXT NOT NULL,
-    marked_at   TEXT NOT NULL,
-    confidence  REAL NOT NULL,
-    status      TEXT NOT NULL,
-    source      TEXT NOT NULL,
-    UNIQUE(student_id, course, session)
-);
-"""
-
-
-def connect():
-    conn = sqlite3.connect(DB_PATH)
-    conn.executescript(SCHEMA)
-    return conn
 
 
 def load_templates(conn):
@@ -56,13 +33,14 @@ def load_templates(conn):
     ).fetchall()
     if not rows:
         raise SystemExit("no templates - run scripts/enroll.py first")
-    names = [r[0] for r in rows]
-    ids = {r[0]: r[1] for r in rows}
-    vectors = np.array([np.frombuffer(r[2], dtype=np.float32) for r in rows])
+    names = [r["name"] for r in rows]
+    ids = {r["name"]: r["id"] for r in rows}
+    vectors = np.array([np.frombuffer(r["vector"], dtype=np.float32) for r in rows])
     return names, ids, vectors
 
 
-def mark_photo(conn, path, course, session, recognizer, names, ids, vectors):
+def mark_photo(conn, path, course_code, session_date, recognizer, names, ids, vectors):
+    course_id, session_id = resolve_session(conn, course_code, session_date)
     image = read_image(path)
     faces = detect_faces(image, score=0.85, min_size=20)
     marked, duplicate, flagged, unknown = [], [], [], 0
@@ -78,12 +56,11 @@ def mark_photo(conn, path, course, session, recognizer, names, ids, vectors):
             continue
 
         status = "review" if score < ACCEPT + REVIEW_BAND else "ok"
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
             conn.execute(
-                "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (ids[name], course, session, now, round(score, 4), status, path.name),
+                "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (ids[name], course_code, session_date, now(), round(score, 4), status, path.name, session_id),
             )
             marked.append((name, score, status))
             if status == "review":
@@ -91,7 +68,10 @@ def mark_photo(conn, path, course, session, recognizer, names, ids, vectors):
         except sqlite3.IntegrityError:
             duplicate.append((name, score))
 
-    return marked, duplicate, flagged, unknown, len(faces)
+    if marked:
+        audit(conn, "attendance.mark", f"{len(marked)} marks from {path.name}")
+    conn.commit()
+    return marked, duplicate, flagged, unknown, len(faces), session_id
 
 
 def export(conn, out_path):
@@ -104,37 +84,28 @@ def export(conn, out_path):
     with out_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(["student", "course", "session", "marked_at", "confidence", "status", "source"])
-        writer.writerows(rows)
+        writer.writerows([tuple(r) for r in rows])
     return len(rows)
-
-
-def review(conn, course, session):
-    return conn.execute(
-        "SELECT a.id, s.name, a.confidence, a.status FROM attendance a "
-        "JOIN students s ON s.id = a.student_id "
-        "WHERE a.course = ? AND a.session = ? ORDER BY a.status, s.name",
-        (course, session),
-    ).fetchall()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", help="photo to mark")
-    parser.add_argument("--course", default="Artificial Intelligence")
+    parser.add_argument("--course", default="AI")
     parser.add_argument("--date", default=datetime.now().strftime("%Y-%m-%d"), help="session date")
     parser.add_argument("--export", help="write the register to this CSV")
     parser.add_argument("--review", action="store_true", help="list this session's marks")
     args = parser.parse_args()
 
+    init()
     conn = connect()
 
     if args.image:
         names, ids, vectors = load_templates(conn)
         recognizer = create_recognizer()
-        marked, duplicate, flagged, unknown, total = mark_photo(
+        marked, duplicate, flagged, unknown, total, _ = mark_photo(
             conn, Path(args.image), args.course, args.date, recognizer, names, ids, vectors
         )
-        conn.commit()
 
         print(f"{Path(args.image).name}: {total} faces, {len(marked)} marked, "
               f"{len(duplicate)} already marked, {unknown} unknown")
@@ -146,10 +117,15 @@ def main():
             print(f"  flagged for review: {', '.join(n for n, _ in flagged)}")
 
     if args.review:
-        rows = review(conn, args.course, args.date)
+        rows = conn.execute(
+            "SELECT s.name, a.confidence, a.status FROM attendance a "
+            "JOIN students s ON s.id = a.student_id "
+            "WHERE a.course = ? AND a.session = ? ORDER BY a.status, s.name",
+            (args.course, args.date),
+        ).fetchall()
         print(f"\nregister for {args.course} / {args.date}: {len(rows)} marks")
-        for _, name, conf, status in rows:
-            print(f"  {name:14} {conf:.3f}  {status}")
+        for row in rows:
+            print(f"  {row['name']:14} {row['confidence']:.3f}  {row['status']}")
 
     if args.export:
         count = export(conn, Path(args.export))
