@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Face data — never commit biometric images
+dataset/
+classroom_detector_dataset/
+
+# Models are downloaded, not source
+models/
+
+# Generated output
+runs/
+attendance.db
+attendance.db-journal
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
