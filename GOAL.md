@@ -70,6 +70,8 @@ Measured results so far:
 7. **Small diffs.** One concern per script. Do not rewrite working scripts for style.
 8. **No destructive shell commands** (`rm -rf`, deleting `dataset/`, dropping tables)
    without a backup copy.
+9. **Commit after every phase.** `git add -A && git commit -m "P1: <what>"`.
+   The baseline is commit `8e249d8`; never force-push or rewrite history.
 
 ---
 
