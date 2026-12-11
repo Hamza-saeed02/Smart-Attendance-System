@@ -1,183 +1,214 @@
-# GOAL.md — Smart Attendance System
+# GOAL.md — Smart Attendance System (React + FastAPI)
 
-Operating manual for autonomous work on this project. Read this file first, then
-`PROGRESS.md`. Work top to bottom. Never skip a checkpoint.
+Operating manual for autonomous work. Read this file, then `PROGRESS.md`, then
+`BLOCKED.md` if present. Work top to bottom. Never skip a checkpoint.
 
 ---
 
 ## Mission
 
-Finish the Assignment 4 project (Complex Computing Problem: Automated Attendance
-via Face Recognition) to submission standard:
+Finish Assignment 4 (Complex Computing Problem: Automated Attendance via Face
+Recognition) to submission standard:
 
-working system + honest evaluation + report material + demo.
+working product + honest evaluation + report material + demo script.
 
-Optimise for: runnable software, measured numbers, defensible decisions.
-Not for: polished prose, extra features, refactors.
+Optimise for: a system that runs, a UI that looks like real software, numbers
+that come from real runs.
 
 ---
 
-## Where the project stands (verified)
+## Verified state
 
-Stack: Python 3.12, OpenCV 5.1 (ONNX runtime), SQLite, Flask (to add).
+Python 3.12.10, Node 24.15.0, npm 11.12.1. OpenCV 5.1 (ONNX), SQLite.
 No PyTorch, no YOLO, no Haar.
 
 Models:
-- `models/face_detection_yunet_2023mar.onnx` — YuNet face detector (232 KB)
+- `models/face_detection_yunet_2023mar.onnx` — YuNet detector (232 KB)
 - `models/face_recognition_sface_2021dec.onnx` — SFace embeddings, 128-d (38 MB)
 
 Data:
 - `dataset/<student>/` — 34 enrollment photos, 5 students
-- `dataset/test/` — 15 photos + `labels.csv` (ground truth, do not edit by hand)
-- `dataset/_crops/`, `dataset/_clusters/` — scratch output, safe to regenerate
-- `dataset/_duplicates/` — duplicate copies, ignore
-- `classroom_detector_dataset/` — YOLO-format detector data (optional ablation only)
+- `dataset/test/` — 15 photos + `labels.csv` (ground truth; edit only via `clean_labels.py`)
+- `dataset/_crops/`, `_clusters/` — scratch, regenerable
+- `classroom_detector_dataset/` — optional YOLO ablation only
 
-Database `attendance.db`:
-- `students(id, name)`
-- `templates(id, student_id, vector BLOB, source, face_width, created_at)`
-- `attendance(id, student_id, course, session, marked_at, confidence, status, source)` with UNIQUE(student_id, course, session)
-- `meta(key, value)`
+DB `attendance.db`: `students`, `templates`, `attendance`, `meta`.
 
-Scripts (`scripts/`):
-`common.py` (read_image with EXIF, detect_faces multi-scale, embed_face),
-`enroll.py`, `recognize.py`, `attendance.py`, `calibrate.py`, `plot_metrics.py`,
-`crop_faces.py`, `cluster_faces.py`, `name_clusters.py`, `audit_enrollment.py`,
-`clean_labels.py`.
+Scripts: `common.py` (EXIF-safe `read_image`, multi-scale `detect_faces`,
+`embed_face`), `enroll.py`, `recognize.py`, `attendance.py`, `calibrate.py`,
+`plot_metrics.py`, plus data-prep helpers.
 
-Measured results so far:
-- Detection: every enrollment photo yields exactly 1 face >= 80 px.
-- Recognition: 64/64 labelled faces identified, 8/8 unknown faces rejected.
-- Calibration: 64 genuine / 256 impostor pairs, EER 0.00% at threshold 0.48,
-  genuine min 0.489, impostor max 0.464.
+Measured: 64/64 labelled faces identified, 8/8 unknowns rejected,
+EER 0.00% at threshold 0.48 (64 genuine / 256 impostor pairs).
+
+---
+
+## Target architecture
+
+```
+server/            FastAPI (Python) — all recognition logic stays here
+  app.py           app factory, CORS, static SPA mount
+  api.py           routes
+  db.py            schema + queries
+  faces.py         wraps scripts/common.py
+web/               React + Vite + Tailwind
+  src/pages/       Dashboard, Mark, Review, Students, Sessions, Results
+  src/components/  layout, table, upload, toast, confidence badge
+  vite.config.js   dev proxy /api -> :8000
+```
+
+Run:
+- dev: `uvicorn server.app:app --reload --port 8000` + `npm --prefix web run dev` (:5173)
+- demo: `npm --prefix web run build` then `uvicorn server.app:app --port 8000`
+  serves the built SPA at `http://127.0.0.1:8000`
 
 ---
 
 ## Hard constraints
 
-1. **Do not edit `dataset/test/labels.csv` by hand.** Only `scripts/clean_labels.py`
-   may rewrite it. Never delete source photos; move to `dataset/_unused/` instead.
-2. **No invented numbers.** Every metric in the report must come from a script
-   output file in `runs/`. If a run fails, report the failure.
-3. **Keep the CLI working.** `python scripts/<name>.py` with no arguments must
-   not crash. Add argparse defaults.
-4. **Log every checkpoint in `PROGRESS.md`** before starting the next task:
-   timestamp, task, what changed, how it was verified, next task.
-5. **CPU only.** No model download > 100 MB without recording it in `PROGRESS.md`
-   and a `BLOCKED.md` note. Do not install PyTorch or ultralytics.
-6. **Privacy by design.** Store embeddings, never raw faces, in the database.
-   Keep the retention policy and access log requirements visible in code comments.
-7. **Small diffs.** One concern per script. Do not rewrite working scripts for style.
-8. **No destructive shell commands** (`rm -rf`, deleting `dataset/`, dropping tables)
-   without a backup copy.
-9. **Commit after every phase.** `git add -A && git commit -m "P1: <what>"`.
-   The baseline is commit `8e249d8`; never force-push or rewrite history.
+1. **Do not edit `dataset/test/labels.csv` by hand.** Only `scripts/clean_labels.py`.
+   Never delete source photos; move to `dataset/_unused/`.
+2. **No invented numbers.** Every reported metric must come from a file in `runs/`.
+3. **Keep both entry points working:** `python scripts/<name>.py` (no args, no crash)
+   and `uvicorn server.app:app`.
+4. **Log every checkpoint to `PROGRESS.md`:** timestamp, task, files changed,
+   how verified, next task.
+5. **Commit after every phase:** `git add -A && git commit -m "P2: react ui"`.
+   Baseline commit `c8dafb2`. Never rewrite history.
+6. **Dependencies:** backend — fastapi, uvicorn, python-multipart, plus existing.
+   Frontend — react, react-router-dom, tailwindcss, lucide-react, vite.
+   Anything else needs a note in `PROGRESS.md`.
+7. **Privacy:** store embeddings only, never raw faces in the DB. Audit-log deletes.
+8. **CPU only.** No model downloads over 100 MB without a `BLOCKED.md` note.
 
 ---
 
-## Build order
+## P0 — Schema: courses and sessions (30 min)
 
-### P0 — Data model for classes/courses
+- `courses(id, code UNIQUE, title, teacher, created_at)`
+- `sessions(id, course_id, date, start_time, room, created_at)`
+- `attendance` gains `session_id` FK; keep `status` (`ok|review|manual|absent`)
+- `audit_log(id, at, actor, action, detail)`
+- `scripts/init_db.py` creates everything on a fresh DB, seeds one course.
+- Migrate existing rows; `scripts/attendance.py` CLI must still work.
 
-Goal: courses and sessions are first-class, not free text.
+**Accept:** fresh `python scripts/init_db.py` then `--image` run marks 5 students.
 
-- Add `courses(id, code, title, teacher, created_at)` and
-  `sessions(id, course_id, date, start_time, room, created_at)`.
-- Migrate `attendance` to reference `session_id` instead of raw `course`/`session`
-  strings. Keep a compatibility view or migrate existing rows.
-- Add `audit_log(id, at, actor, action, detail)` for privacy requirements.
-- Acceptance: `python scripts/init_db.py` creates a fresh DB; `python scripts/attendance.py
-  --image X --course CODE --date YYYY-MM-DD` still works end to end.
+---
 
-### P1 — Teacher web UI (Flask)
+## P1 — FastAPI (45–60 min)
 
-One app, `app.py`, templates in `templates/`, static CSS in `static/`.
+Routes (JSON unless noted):
 
-Screens:
-1. **Register** — list sessions, attendance counts, links to review.
-2. **Mark** — upload a class photo or pick an existing file; show annotated
-   result with names/confidence; write marks; show duplicates and unknowns.
-3. **Review** — flagged (status=review) rows with accept/reject buttons;
-   manual correction; audit-logged.
-4. **Students** — enroll a new student by uploading 3+ photos; list templates;
-   delete a student (removes templates, keeps attendance history anonymised).
-5. **Export** — CSV download per course/session; also full export.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | `{status, templates, students}` |
+| GET | `/api/students` | list with template counts |
+| POST | `/api/students` | multipart: name + images[] → enroll, returns created |
+| DELETE | `/api/students/{id}` | delete templates, anonymise attendance |
+| GET/POST | `/api/courses` | list / create |
+| GET/POST | `/api/sessions` | list (filter by course) / create |
+| POST | `/api/mark` | multipart: session_id + image → per-face results |
+| GET | `/api/attendance` | filter by session |
+| PATCH | `/api/attendance/{id}` | `{status}` accept/reject correction |
+| GET | `/api/attendance.csv` | CSV download |
+| GET | `/api/metrics` | calibration rows for the Results page |
+| POST | `/api/liveness` | multipart image → `{live, score, strategy}` |
 
-Acceptance:
-- `python app.py` serves on `127.0.0.1:5000`, no console errors.
-- Uploading `dataset/test/IMG-20261210-WA0015.jpg` marks 5 students.
-- Re-uploading the same photo marks nobody new and says so.
-- Uploading `dataset/test/IMG-20261210-WA0034.jpg` marks 0-4 and states how many
-  faces were unknown.
-- Export button returns a CSV with the same columns as `runs/attendance.csv`.
-- Deleting a student removes their templates only.
+`POST /api/mark` response:
+`{marked:[{student, confidence, status}], duplicates:[...], unknown:2, faces:12,
+ annotated_png_base64:"..."}`.
 
-### P2 — Liveness (anti-spoofing), two strategies
+**Accept:** `curl` each route returns 2xx; mark twice → duplicates only.
 
-Strategy A (passive): **LBP texture analysis**. Compute LBP histograms on the
-face crop; classify print/screen vs live using a threshold tuned on available
-spoof samples. Fast, no model.
+---
 
-Strategy B (active): **blink challenge**. Show a prompt, capture a short burst,
-measure eye-region variation across frames. Reject if no blink.
+## P2 — React UI (90–150 min) — the visible deliverable
 
-Data: real spoof samples must be captured by the student (print, phone screen,
-video replay) or downloaded from the Kaggle sets listed in the chat. If data is
-absent, write `BLOCKED.md` and ship the code with a `--demo` path that scores
-whatever sample folder is provided.
+Quality bar: looks like a real admin product, not a bootcamp demo.
 
-Acceptance:
-- `python scripts/liveness.py --image X` returns `live`/`spoof` + score.
-- `python scripts/evaluate_liveness.py --dir sample_spoofs --dir-real sample_real`
-  writes `runs/liveness.csv` with APCER and BPCER per attack type.
-- Both strategies are reported side by side, with latency.
+- Sidebar nav with icons (lucide-react), active state, app name, template count
+- Light theme, one accent colour, consistent 8px spacing scale, rounded-xl cards
+- Tables with sticky header, zebra-free but bordered rows, empty states
+- Upload zone: drag-and-drop, preview, progress state, error toast
+- Confidence badge: green ≥0.60, amber 0.48–0.60, red unknown
+- Toasts for success/error; skeleton/spinner while waiting
+- Responsive down to 1280 px; no horizontal scroll on tables
 
-### P3 — Evaluation package
+Pages:
+1. **Dashboard** — counts (students, sessions, marks today), last session summary,
+   quick links.
+2. **Mark** — pick session, drop photo, POST `/api/mark`, show annotated image +
+   result table (name / confidence / status / unknown rows).
+3. **Review** — flagged rows, Accept/Reject, manual "mark present" for a student.
+4. **Students** — table, enroll modal (name + multi-file), delete with confirm.
+5. **Sessions** — courses and sessions CRUD, per-session attendance count.
+6. **Results** — FAR/FRR/EER from `/api/metrics`, threshold slider, the three PNGs
+   from `runs/` served statically.
 
-- Threshold sweep already exists (`calibrate.py`). Extend to:
-  - subgroup breakdown (lighting, distance, occlusion: glasses/cap, angle),
-  - robustness set: blurred, darkened, downscaled copies of the test photos,
-  - latency benchmark per stage (detect, embed, match) on this machine,
-  - ablation: threshold 0.40 vs 0.48 vs 0.55, with and without liveness.
-- Every run writes a CSV under `runs/` and a row in `PROGRESS.md`.
-- Acceptance: `python scripts/evaluate_all.py` reproduces every table in one command.
+**Accept:** `npm run build` succeeds with no warnings that break the build; the
+built app works from `http://127.0.0.1:8000`; marking `IMG-20261210-WA0015.jpg`
+shows 5 names; marking `WA0034.jpg` shows 4 names + 8 unknown; second mark of the
+same photo shows duplicates.
 
-### P4 — Report material
+---
 
-- `REPORT_UPDATE.md`: table skeletons filled with real numbers from `runs/`,
-  section headings matching the assignment rubric, and the limitations list.
-- `README.md`: setup, reproduction commands, hardware used, dataset description.
-- `DEMO_SCRIPT.md`: 10-minute walkthrough including one live spoof attempt.
-- Do not write prose padding. Bullet points and numbers only.
+## P3 — Liveness, two strategies (60–90 min)
+
+- **A. LBP texture** (passive): LBP histogram on the face crop, threshold tuned on
+  available samples; returns `spoof` for print/screen.
+- **B. Blink challenge** (active): capture 5–10 frames, measure eye-region change;
+  reject if no blink.
+
+`scripts/liveness.py --image X` → `live|spoof score=…`
+`scripts/evaluate_liveness.py --real DIR --spoof DIR` → `runs/liveness.csv`
+with APCER/BPCER per attack type.
+
+If spoof data is missing: implement fully, add `--demo` mode with synthetic
+degradation, and log the block in `BLOCKED.md`.
+
+---
+
+## P4 — Evaluation package (40–60 min)
+
+`scripts/evaluate_all.py` runs everything and writes CSVs to `runs/`:
+threshold sweep (exists), robustness (blur/darken/downscale), latency per stage,
+threshold ablation, liveness ablation. Every table names its sample count.
+
+---
+
+## P5 — Report material (30–40 min)
+
+- `README.md` — setup, run, reproduce, hardware, dataset description, consent note
+- `REPORT_UPDATE.md` — section headings matching the rubric, tables filled from
+  `runs/`, limitations (small population, same-session photos, 0% EER is not
+  deployment evidence, greedy label assignment bias)
+- `DEMO_SCRIPT.md` — 10-minute walkthrough including one live spoof attempt
 
 ---
 
 ## Definition of done
 
-1. `python app.py` → usable UI, all five screens working on fresh data.
-2. `python scripts/evaluate_all.py` → all CSVs regenerate without errors.
-3. `README.md` lets a stranger reproduce enrollment, marking and evaluation.
+1. `uvicorn server.app:app --port 8000` serves a working React UI, all 6 pages.
+2. `python scripts/evaluate_all.py` regenerates every CSV without error.
+3. `README.md` lets a stranger reproduce enrollment, marking, evaluation.
 4. `REPORT_UPDATE.md` has no empty metric cells.
-5. `PROGRESS.md` ends with a "resume here" line.
+5. `PROGRESS.md` ends with "resume here: …".
 
 ---
 
-## Blockers that need the human
+## Blockers needing the human
 
-Write these to `BLOCKED.md` and keep working on the next independent task.
-
-- Kaggle spoof datasets (login required) — must be downloaded manually.
-- Visual/UI judgement — screenshots need a human eye.
-- Recording the demo video.
-- Consent forms and any new participants' photos.
+Kaggle spoof data (login), visual judgement of the UI, demo recording, consent
+forms. Log to `BLOCKED.md`, continue with the next independent task.
 
 ---
 
-## Anti-patterns (do not)
+## Anti-patterns
 
-- Hardcoding student names into templates or the UI.
-- Reporting accuracy without saying how many samples it came from.
-- Lowering the threshold until results look good.
-- Deleting `dataset/_duplicates` or `_unused` folders.
-- Adding new pip dependencies beyond flask, opencv-python, numpy, pillow, matplotlib
-  without noting it.
+- Hardcoding student names or a "demo mode" that fakes recognition.
+- Fake loading states that do not correspond to real work.
+- Reporting accuracy without sample counts.
+- Lowering the threshold until numbers look good.
+- Deleting `dataset/` content or `attendance.db` without a backup.
+- Adding auth, Docker, or multi-tenancy — not required, not marked.
