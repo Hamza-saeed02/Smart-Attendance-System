@@ -9,6 +9,7 @@ Runs against a live server on 127.0.0.1:8000:
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
@@ -38,6 +39,30 @@ def post_file(path, fields, filefield, filepath):
         f'--{boundary}\r\nContent-Disposition: form-data; name="{filefield}"; '
         f'filename="{os.path.basename(filepath)}"\r\nContent-Type: image/jpeg\r\n\r\n'
     ).encode() + content + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        BASE + path,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    return json.loads(urllib.request.urlopen(req).read())
+
+
+def post_files(path, fields, filefield, filepaths):
+    boundary = uuid.uuid4().hex
+    body = b""
+    for key, value in fields.items():
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
+        ).encode()
+    for filepath in filepaths:
+        with open(filepath, "rb") as handle:
+            content = handle.read()
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{filefield}"; '
+            f'filename="{os.path.basename(filepath)}"\r\nContent-Type: image/jpeg\r\n\r\n'
+        ).encode() + content + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
     req = urllib.request.Request(
         BASE + path,
@@ -112,6 +137,61 @@ def main():
         len(metrics["curve"]) > 10 and metrics["eer"] == 0.0,
         f"rows={len(metrics['curve'])} eer={metrics['eer']}",
     )
+
+    passive = post_file("/api/liveness", {"strategy": "lbp"}, "files", group)
+    check(
+        "liveness passive on real photo",
+        passive["verdict"] == "live" and 0 < passive["score"] <= 1,
+        f"verdict={passive['verdict']} score={passive['score']}",
+    )
+
+    replay = post_files(
+        "/api/liveness", {"strategy": "blink"}, "files", [group, group, group, group, group, group]
+    )
+    check(
+        "liveness blink on frozen replay",
+        replay["verdict"] == "spoof",
+        f"verdict={replay['verdict']} score={replay['score']} frames={replay['frames']}",
+    )
+
+    enrolled = post_file("/api/students", {"name": "smoke_delete"}, "files", group)
+    check(
+        "enroll rollback student",
+        enrolled["templates"] >= 1,
+        f"templates={enrolled['templates']} rejected={enrolled['rejected']}",
+    )
+    req = urllib.request.Request(
+        f"{BASE}/api/students/{enrolled['id']}", method="DELETE"
+    )
+    removed = json.loads(urllib.request.urlopen(req).read())
+    check(
+        "delete removes templates only",
+        removed["templates_removed"] == enrolled["templates"],
+        removed,
+    )
+    after = json.loads(urllib.request.urlopen(BASE + "/api/health").read())
+    check("template count restored", after["templates"] == 34, after["templates"])
+
+    manual_session = post_json(
+        "/api/sessions",
+        {"course_id": 1, "date": "2026-12-12",
+         "start_time": datetime.now().strftime("%H:%M:%S") + "m", "room": "Lab 3"},
+    )
+    manual = post_json(
+        "/api/attendance/manual",
+        {"session_id": manual_session["id"], "student_id": 1},
+    )
+    check("manual mark", manual["status"] == "manual", manual)
+
+    try:
+        post_json(
+            "/api/attendance/manual",
+            {"session_id": manual_session["id"], "student_id": 1},
+        )
+        duplicate_manual = False
+    except urllib.error.HTTPError as error:
+        duplicate_manual = error.code == 409
+    check("manual duplicate rejected", duplicate_manual)
 
     print("\n%d failure(s)" % len(failures))
     return 1 if failures else 0

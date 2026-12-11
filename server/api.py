@@ -447,15 +447,28 @@ def figure(name: str):
 # ---------------------------------------------------------------- liveness
 
 @router.post("/liveness")
-async def liveness(file: UploadFile = File(...)):
+async def liveness(strategy: str = Form("lbp"), files: List[UploadFile] = File(...)):
+    """Score liveness with the passive LBP check or the active blink burst."""
     try:
         import liveness as liveness_logic
     except ImportError:
         raise HTTPException(status_code=501, detail="liveness module not installed")
-    image = _decode(await file.read())
-    faces = detect_faces(image, score=0.85, min_size=20)
-    if not faces:
-        raise HTTPException(status_code=422, detail="no face found")
-    face = max(faces, key=lambda f: f[2] * f[3])
-    result = liveness_logic.check_lbp(image, face)
+
+    if strategy not in {"lbp", "blink"}:
+        raise HTTPException(status_code=400, detail="strategy must be lbp or blink")
+    if not files:
+        raise HTTPException(status_code=422, detail="no image uploaded")
+
+    images = [_decode(await upload.read()) for upload in files]
+    if strategy == "blink":
+        result = liveness_logic.check_blink(images)
+    else:
+        faces = detect_faces(images[0], score=0.85, min_size=20)
+        if not faces:
+            raise HTTPException(status_code=422, detail="no face found")
+        face = max(faces, key=lambda item: item[2] * item[3])
+        result = liveness_logic.check_lbp(images[0], face)
+
+    result["file"] = files[0].filename
+    result["strategy"] = strategy
     return result

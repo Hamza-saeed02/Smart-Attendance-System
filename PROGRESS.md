@@ -34,3 +34,34 @@ Append-only log. Newest entries at the bottom.
   `python scripts/smoke_ui.py` 11/11 pass (index, bundle, css, 6 SPA routes);
   `python scripts/smoke_api.py` 7/7 pass (mark 5, duplicates 5, unknown 8, CSV, EER 0).
 - Next: P3 liveness.
+## 2026-12-12 — P3 liveness (two strategies)
+
+- Files: `scripts/liveness.py`, `scripts/evaluate_liveness.py`,
+  `server/api.py` (strategy + frame list), `web/src/pages/Liveness.jsx`.
+- Passive: 256-bin LBP chi-square vs enrollment-face histogram, calibrated cutoff
+  d0=0.0395, score 0.5 at cutoff. Active: 8-frame eye-band motion ratio,
+  threshold 1.8.
+- Verified: `python scripts/liveness.py --image .../WA0015.jpg` -> live 0.870;
+  `evaluate_liveness.py` -> 72 real / 216 synthetic spoof faces, BPCER 13.9%,
+  APCER print 37.5% / screen 93.1% / replay 12.5%, 1.9 ms/face; blink 8/8 replay
+  rejected, 7/8 simulated live passed.
+- Honest gap: spoof samples synthetic, real captures blocked (`BLOCKED.md`).
+
+## 2026-12-12 — P4 evaluation package
+
+- Files: `scripts/evaluate_robustness.py`, `scripts/evaluate_all.py`.
+- `evaluate_all.py` runs calibration, plots, robustness/latency/ablation and
+  liveness, then writes `runs/summary.json`.
+- Verified: clean 64/64, blur 53/64, dark 64/64, downscale 57/64, wrong identity 0;
+  detect 141.1 ms/photo, embed 9.1 ms/face, match 0.04 ms/face; ablation FAR 3.91%
+  @0.40, 0/0 @0.48, FRR 3.12% @0.55.
+- Next: P5 report material.
+
+## 2026-12-12 — P5 report material + final verification
+
+- Files: `README.md`, `REPORT_UPDATE.md`, `DEMO_SCRIPT.md`, `BLOCKED.md`.
+- Verified: `python scripts/smoke_api.py` 14/14, `scripts/smoke_ui.py` 11/11,
+  `scripts/evaluate_all.py` completes and writes every CSV/PNG.
+- Resume here: project complete for submission except human-only items in
+  BLOCKED.md (real spoof captures, UI screenshot review, demo recording, consent
+  forms, team contribution table).
