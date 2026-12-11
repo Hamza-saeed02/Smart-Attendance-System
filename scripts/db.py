@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS attendance (
     status      TEXT NOT NULL,
     source      TEXT NOT NULL,
     session_id  INTEGER REFERENCES sessions(id),
-    UNIQUE(student_id, course, session)
+    UNIQUE(student_id, session_id)
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -92,6 +92,48 @@ def _column_exists(conn, table, column):
     return any(row[1] == column for row in rows)
 
 
+def _migrate_attendance_key(conn):
+    """v2 keyed marks by (student, course, date). Two sessions on one day collided.
+
+    Rebuild the table so a student can be marked once per session instead.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'attendance'"
+    ).fetchone()
+    definition = (row["sql"] or "") if row else ""
+    if "UNIQUE(student_id, session_id)" in definition.replace("\n", " "):
+        return
+
+    conn.execute(
+        "DELETE FROM attendance WHERE session_id IS NOT NULL AND id NOT IN ("
+        "SELECT MIN(id) FROM attendance WHERE session_id IS NOT NULL "
+        "GROUP BY student_id, session_id)"
+    )
+    conn.executescript(
+        """
+        CREATE TABLE attendance_new (
+            id          INTEGER PRIMARY KEY,
+            student_id  INTEGER NOT NULL REFERENCES students(id),
+            course      TEXT NOT NULL,
+            session     TEXT NOT NULL,
+            marked_at   TEXT NOT NULL,
+            confidence  REAL NOT NULL,
+            status      TEXT NOT NULL,
+            source      TEXT NOT NULL,
+            session_id  INTEGER REFERENCES sessions(id),
+            UNIQUE(student_id, session_id)
+        );
+        INSERT INTO attendance_new
+            (id, student_id, course, session, marked_at, confidence, status, source, session_id)
+            SELECT id, student_id, course, session, marked_at, confidence, status, source, session_id
+            FROM attendance;
+        DROP TABLE attendance;
+        ALTER TABLE attendance_new RENAME TO attendance;
+        """
+    )
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')")
+
+
 def init(path=DB_PATH, seed=True):
     """Create or upgrade the schema. Safe to run repeatedly."""
     conn = connect(path)
@@ -103,7 +145,7 @@ def init(path=DB_PATH, seed=True):
         conn.execute("ALTER TABLE students ADD COLUMN created_at TEXT")
 
     conn.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '2')"
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')"
     )
 
     if seed:
@@ -125,6 +167,8 @@ def init(path=DB_PATH, seed=True):
             "UPDATE attendance SET session_id = ? WHERE course = ? AND session = ?",
             (session_id, row["course"], row["session"]),
         )
+
+    _migrate_attendance_key(conn)
 
     conn.commit()
     conn.close()
