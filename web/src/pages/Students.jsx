@@ -83,10 +83,6 @@ export default function Students() {
   }
 
   async function remove(student) {
-    const confirmed = window.confirm(
-      `Delete ${student.name}? This removes all ${student.templates} face template(s) and their course memberships. Attendance history is kept but anonymised.`,
-    )
-    if (!confirmed) return
     try {
       const result = await api.deleteStudent(student.id)
       push(`${student.name} deleted · ${result.templates_removed} template(s) removed`)

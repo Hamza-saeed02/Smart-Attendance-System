@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  Camera,
+  CameraOff,
   Check,
   CheckCircle2,
   Download,
@@ -14,6 +16,7 @@ import {
   ShieldCheck,
   Trash2,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react'
 import { api } from '../api'
@@ -39,7 +42,9 @@ export default function Mark() {
   const [courses, setCourses] = useState([])
   const [sessions, setSessions] = useState([])
   const [sessionId, setSessionId] = useState(params.get('session') || '')
-  const [mode, setMode] = useState(params.get('mode') === 'manual' ? 'manual' : 'photos')
+  const [mode, setMode] = useState(
+    ['manual', 'live'].includes(params.get('mode')) ? params.get('mode') : 'photos',
+  )
 
   const [queue, setQueue] = useState([])
   const [dragging, setDragging] = useState(false)
@@ -65,6 +70,17 @@ export default function Mark() {
   const [search, setSearch] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [addForm, setAddForm] = useState({ name: '', files: [] })
+
+  // live camera mode
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+  const liveTimerRef = useRef(null)
+  const liveBusyRef = useRef(false)
+  const [liveOn, setLiveOn] = useState(false)
+  const [liveSeen, setLiveSeen] = useState([])
+  const [liveMarked, setLiveMarked] = useState([])
+  const [liveAnnotated, setLiveAnnotated] = useState('')
+  const [liveStatus, setLiveStatus] = useState('Camera off')
 
   const loadSessions = useCallback(async () => {
     const [courseData, sessionData] = await Promise.all([api.courses(), api.sessions()])
@@ -117,6 +133,95 @@ export default function Mark() {
     setRosterLoading(true)
     loadRoster().finally(() => setRosterLoading(false))
   }, [mode, loadRoster])
+
+  // ---------------------------------------------------------- live camera
+
+  const stopLive = useCallback(() => {
+    if (liveTimerRef.current) {
+      window.clearInterval(liveTimerRef.current)
+      liveTimerRef.current = null
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    setLiveOn(false)
+    setLiveStatus('Camera off')
+  }, [])
+
+  useEffect(() => {
+    if (mode !== 'live') stopLive()
+  }, [mode, stopLive])
+
+  useEffect(() => {
+    stopLive()
+    setLiveSeen([])
+    setLiveMarked([])
+    setLiveAnnotated('')
+  }, [sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => stopLive, [stopLive])
+
+  async function sendLiveFrame() {
+    const video = videoRef.current
+    if (!video || liveBusyRef.current || !sessionId) return
+    liveBusyRef.current = true
+    try {
+      const scale = Math.min(1, 640 / (video.videoWidth || 640))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round((video.videoWidth || 640) * scale)
+      canvas.height = Math.round((video.videoHeight || 480) * scale)
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
+      if (!blob) return
+      const form = new FormData()
+      form.append('session_id', sessionId)
+      form.append('file', new File([blob], 'live.jpg', { type: 'image/jpeg' }))
+      const data = await api.liveFrame(form)
+      setLiveSeen(data.seen || [])
+      setLiveAnnotated(data.annotated || '')
+      if (data.marked?.length) {
+        setLiveMarked((current) => {
+          const known = new Set(current.map((entry) => entry.student))
+          return [...current, ...data.marked.filter((entry) => !known.has(entry.student))]
+        })
+        data.marked.forEach((entry) =>
+          push(`${entry.student} marked present (live camera)`),
+        )
+        loadSessions().catch(() => {})
+      }
+      setLiveStatus(
+        data.faces
+          ? `${data.faces} face(s) in frame · ${data.seen.length} recognised · ${data.unknown} unknown`
+          : 'No face in frame — stand in front of the camera',
+      )
+    } catch (err) {
+      setLiveStatus(`Error: ${err.message}`)
+    } finally {
+      liveBusyRef.current = false
+    }
+  }
+
+  async function startLive() {
+    if (!sessionId) {
+      push('Create or pick a session first', 'error')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      if (videoRef.current) videoRef.current.srcObject = stream
+      setLiveOn(true)
+      setLiveStatus('Camera on — looking for faces…')
+      if (liveTimerRef.current) window.clearInterval(liveTimerRef.current)
+      liveTimerRef.current = window.setInterval(sendLiveFrame, 1200)
+      window.setTimeout(sendLiveFrame, 600)
+    } catch (err) {
+      push(`Camera unavailable: ${err.message}`, 'error')
+      setLiveStatus('Camera unavailable')
+    }
+  }
 
   // ---------------------------------------------------------------- photos
 
@@ -291,10 +396,6 @@ export default function Mark() {
 
   async function clearEntries() {
     if (!sessionId) return
-    const confirmed = window.confirm(
-      'Clear every mark in this session? The session and its roster stay, only attendance entries are removed.',
-    )
-    if (!confirmed) return
     try {
       const data = await api.clearSessionMarks(sessionId)
       push(`${data.removed} entr${data.removed === 1 ? 'y' : 'ies'} cleared`)
@@ -504,7 +605,7 @@ export default function Mark() {
             </div>
           </div>
           <div className="px-5 py-4">
-            <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-canvas p-1">
+            <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-canvas p-1">
               <button
                 onClick={() => setMode('photos')}
                 className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
@@ -514,6 +615,16 @@ export default function Mark() {
                 }`}
               >
                 <ScanFace className="mr-1 inline h-3.5 w-3.5" /> Photos
+              </button>
+              <button
+                onClick={() => setMode('live')}
+                className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                  mode === 'live'
+                    ? 'bg-white text-ink shadow-sm'
+                    : 'text-slate-500 hover:text-ink'
+                }`}
+              >
+                <Video className="mr-1 inline h-3.5 w-3.5" /> Live camera
               </button>
               <button
                 onClick={() => setMode('manual')}
@@ -690,6 +801,56 @@ export default function Mark() {
                   </div>
                 ) : null}
               </>
+            ) : mode === 'live' ? (
+              <div className="space-y-3">
+                <p className="text-[12px] leading-relaxed text-muted">
+                  Start the camera and enrolled students are marked as soon as they appear in
+                  frame. Only students on this course&apos;s roster can be matched. One frame is
+                  checked about every second; a student is marked once per session.
+                </p>
+                {liveOn ? (
+                  <button onClick={stopLive} className="btn-ghost w-full">
+                    <CameraOff className="h-4 w-4" /> Stop camera
+                  </button>
+                ) : (
+                  <button onClick={startLive} className="btn-primary w-full">
+                    <Camera className="h-4 w-4" /> Start camera
+                  </button>
+                )}
+                <p className="rounded-lg border border-line bg-canvas/50 px-3 py-2 text-[11px] text-slate-600">
+                  {liveStatus}
+                </p>
+                {liveSeen.length ? (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+                      Recognised in the latest frame
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {liveSeen.map((entry, index) => (
+                        <span key={`${entry.student}-${index}`} className="badge-green">
+                          {entry.student} · {entry.confidence.toFixed(2)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {liveMarked.length ? (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+                      Marked by this camera session
+                    </p>
+                    <ul className="space-y-1 text-[12px] text-slate-700">
+                      {liveMarked.map((entry) => (
+                        <li key={entry.student} className="flex items-center gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />{' '}
+                          <span className="capitalize">{entry.student}</span>
+                          <Confidence value={entry.confidence} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <div className="space-y-3">
                 <p className="text-[12px] leading-relaxed text-muted">
@@ -717,7 +878,53 @@ export default function Mark() {
         </section>
       </div>
 
-      {mode === 'photos' ? (
+      {mode === 'live' ? (
+        <section className="card col-span-3">
+          <div className="card-head">
+            <div>
+              <h2 className="card-title">Live camera</h2>
+              <p className="card-sub">Enrolled students are marked when they appear in frame</p>
+            </div>
+            {session ? (
+              <a href={api.csvUrl(session.id)} className="btn-ghost btn-sm">
+                <Download className="h-3.5 w-3.5" /> CSV
+              </a>
+            ) : null}
+          </div>
+          <div className="px-5 py-5">
+            <div className="relative overflow-hidden rounded-lg border border-line bg-slate-900">
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                className="aspect-video w-full -scale-x-100 object-cover"
+              />
+              {!liveOn ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400">
+                  <CameraOff className="h-6 w-6" />
+                  <span className="text-xs">Camera off — press Start camera on the left</span>
+                </div>
+              ) : null}
+            </div>
+            <p className="mt-3 text-[12px] text-slate-600">{liveStatus}</p>
+            {liveAnnotated ? (
+              <div className="mt-3">
+                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+                  Latest checked frame (green = recognised, red = unknown)
+                </p>
+                <div className="overflow-hidden rounded-lg border border-line bg-slate-900">
+                  <img
+                    src={`data:image/jpeg;base64,${liveAnnotated}`}
+                    alt="Latest live camera frame with recognition boxes"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : mode === 'photos' ? (
         <section className="card col-span-3">
           <div className="card-head">
             <div>

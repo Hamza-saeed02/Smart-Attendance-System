@@ -3,16 +3,70 @@ import {
   Camera,
   CameraOff,
   ImageUp,
+  MonitorSmartphone,
+  Printer,
   ShieldAlert,
   ShieldCheck,
-  ScanEye,
   Upload,
+  UserCheck,
 } from 'lucide-react'
 import { api } from '../api'
 import { useToast } from '../components/Toast'
 import { SectionNote, Spinner } from '../components/ui'
 
-function Verdict({ result }) {
+function PhotoVerdict({ result }) {
+  if (!result) return null
+  const live = result.verdict === 'live'
+  const title = live
+    ? 'Real person — live face'
+    : result.suspected_source === 'phone screen'
+      ? 'Phone screen suspected — spoof'
+      : result.suspected_source === 'printed photo'
+        ? 'Printed photo suspected — spoof'
+        : 'Spoof suspected — printed photo or screen'
+  const Icon = live ? UserCheck : result.suspected_source === 'phone screen' ? MonitorSmartphone : Printer
+  return (
+    <div
+      className={`mt-4 rounded-xl border px-5 py-4 ${
+        live ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon className={`h-6 w-6 ${live ? 'text-emerald-600' : 'text-red-600'}`} />
+        <p className={`text-[15px] font-semibold ${live ? 'text-emerald-800' : 'text-red-800'}`}>
+          {title}
+        </p>
+        <span className="ml-auto font-mono text-xs text-slate-600">
+          real-face score {Number(result.score).toFixed(3)}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[12px] leading-relaxed text-slate-600">{result.detail}</p>
+      {result.face_results?.length > 1 ? (
+        <ul className="mt-3 space-y-1.5">
+          {result.face_results.map((face, index) => (
+            <li
+              key={index}
+              className="flex items-center gap-2 rounded-lg bg-white/70 px-3 py-1.5 text-[11px] text-slate-700 ring-1 ring-slate-200"
+            >
+              {face.verdict === 'live' ? (
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-600" />
+              )}
+              <span className="font-medium">Face {index + 1}</span>
+              <span>{face.verdict === 'live' ? 'real' : `spoof${face.suspected_source ? ` · ${face.suspected_source}` : ''}`}</span>
+              <span className="ml-auto font-mono text-slate-500">
+                score {Number(face.score).toFixed(3)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+function BlinkVerdict({ result }) {
   if (!result) return null
   const live = result.verdict === 'live'
   return (
@@ -28,20 +82,13 @@ function Verdict({ result }) {
           <ShieldAlert className="h-4 w-4 text-red-600" />
         )}
         <p className={`text-[13px] font-semibold ${live ? 'text-emerald-800' : 'text-red-800'}`}>
-          {live ? 'Live face' : 'Spoof suspected'}
+          {live ? 'Live — blink detected' : 'Spoof suspected — no blink motion'}
         </p>
         <span className="ml-auto font-mono text-xs text-slate-600">
-          score {Number(result.score).toFixed(3)} · threshold {Number(result.threshold).toFixed(2)}
+          ratio {Number(result.score).toFixed(2)} · need {Number(result.threshold).toFixed(1)}
         </span>
       </div>
       <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{result.detail}</p>
-      {result.frames ? (
-        <div className="mt-2 flex gap-1.5">
-          {Array.from({ length: result.frames }).map((_, index) => (
-            <span key={index} className="h-1.5 flex-1 rounded-full bg-white/70 ring-1 ring-slate-200" />
-          ))}
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -52,9 +99,9 @@ export default function Liveness() {
   const streamRef = useRef(null)
   const [camera, setCamera] = useState(false)
   const [busy, setBusy] = useState('')
-  const [passiveFile, setPassiveFile] = useState(null)
-  const [passivePreview, setPassivePreview] = useState('')
-  const [passiveResult, setPassiveResult] = useState(null)
+  const [photoFile, setPhotoFile] = useState(null)
+  const [photoPreview, setPhotoPreview] = useState('')
+  const [photoResult, setPhotoResult] = useState(null)
   const [blinkFiles, setBlinkFiles] = useState([])
   const [blinkResult, setBlinkResult] = useState(null)
   const [blinkPreview, setBlinkPreview] = useState('')
@@ -67,14 +114,14 @@ export default function Liveness() {
   }, [])
 
   useEffect(() => {
-    if (!passiveFile) {
-      setPassivePreview('')
+    if (!photoFile) {
+      setPhotoPreview('')
       return undefined
     }
-    const url = URL.createObjectURL(passiveFile)
-    setPassivePreview(url)
+    const url = URL.createObjectURL(photoFile)
+    setPhotoPreview(url)
     return () => URL.revokeObjectURL(url)
-  }, [passiveFile])
+  }, [photoFile])
 
   useEffect(() => {
     if (!blinkFiles.length) {
@@ -95,18 +142,18 @@ export default function Liveness() {
     }
   }
 
-  async function runPassive() {
-    if (!passiveFile) {
-      push('Choose a face photo first', 'error')
+  async function runPhotoCheck() {
+    if (!photoFile) {
+      push('Upload a photo first', 'error')
       return
     }
-    setBusy('passive')
-    setPassiveResult(null)
+    setBusy('photo')
+    setPhotoResult(null)
     const form = new FormData()
     form.append('strategy', 'lbp')
-    form.append('files', passiveFile)
+    form.append('files', photoFile)
     try {
-      setPassiveResult(await api.liveness(form))
+      setPhotoResult(await api.liveness(form))
     } catch (err) {
       handleError(err)
     } finally {
@@ -197,59 +244,90 @@ export default function Liveness() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 items-start gap-6">
-        <section className="card">
-          <div className="card-head">
-            <div>
-              <h2 className="card-title">Strategy A · Passive texture check</h2>
-              <p className="card-sub">LBP histogram distance from real faces</p>
-            </div>
-            <ScanEye className="h-4 w-4 text-slate-400" />
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">Check a photo: real face, printed photo, or phone screen?</h2>
+            <p className="card-sub">
+              Upload one photo with a face. The checker scores texture, sharpness and screen moire
+              for every face in it.
+            </p>
           </div>
-          <div className="px-5 py-4">
-            <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-line bg-canvas/50 px-4 py-6 text-center hover:bg-canvas">
-              <ImageUp className="h-4 w-4 text-brand-500" />
-              <span className="text-[12px] font-medium">Drop a face photo or click</span>
-              <span className="text-[11px] text-muted">Single frame · printed photos and screens</span>
+          <ShieldCheck className="h-5 w-5 text-slate-400" />
+        </div>
+        <div className="grid grid-cols-2 items-start gap-6 px-5 py-4">
+          <div>
+            <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-line bg-canvas/50 px-4 py-8 text-center hover:bg-canvas">
+              <ImageUp className="h-5 w-5 text-brand-500" />
+              <span className="text-[13px] font-medium">Drop a photo here or click to browse</span>
+              <span className="text-[11px] text-muted">
+                A real face, a photo of a print, or a photo of a phone screen — one file is enough
+              </span>
               <input
                 type="file"
                 accept="image/*"
                 className="hidden"
                 onChange={(event) => {
-                  setPassiveFile(event.target.files?.[0] || null)
-                  setPassiveResult(null)
+                  setPhotoFile(event.target.files?.[0] || null)
+                  setPhotoResult(null)
                 }}
               />
             </label>
-
-            {passivePreview ? (
-              <img
-                src={passivePreview}
-                alt="Liveness candidate"
-                className="mt-3 max-h-52 w-full rounded-lg border border-line object-cover"
-              />
+            {photoFile ? (
+              <p className="mt-2 truncate text-[11px] text-muted">{photoFile.name}</p>
             ) : null}
-
             <button
-              onClick={runPassive}
-              disabled={busy === 'passive' || !passiveFile}
+              onClick={runPhotoCheck}
+              disabled={busy === 'photo' || !photoFile}
               className="btn-primary mt-4 w-full"
             >
-              {busy === 'passive' ? <Spinner label="Scoring texture…" /> : 'Run passive check'}
+              {busy === 'photo' ? <Spinner label="Checking photo…" /> : 'Check photo'}
             </button>
-            <Verdict result={passiveResult} />
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="card-head">
-            <div>
-              <h2 className="card-title">Strategy B · Blink challenge</h2>
-              <p className="card-sub">8 frames · eye-region change across time</p>
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              {[
+                [UserCheck, 'Real person', 'live'],
+                [Printer, 'Printed photo', 'spoof'],
+                [MonitorSmartphone, 'Phone screen', 'spoof'],
+              ].map(([Icon, label, verdict]) => (
+                <div key={label} className="rounded-lg border border-line bg-canvas/50 px-2 py-2.5">
+                  <Icon className="mx-auto h-4 w-4 text-slate-500" />
+                  <p className="mt-1 text-[11px] font-medium text-ink">{label}</p>
+                  <p className="text-[10px] text-muted">{verdict}</p>
+                </div>
+              ))}
             </div>
-            <Camera className="h-4 w-4 text-slate-400" />
           </div>
-          <div className="px-5 py-4">
+          <div>
+            {photoPreview ? (
+              <img
+                src={photoPreview}
+                alt="Uploaded photo to check"
+                className="max-h-80 w-full rounded-lg border border-line object-contain bg-canvas/40"
+              />
+            ) : (
+              <div className="flex h-56 flex-col items-center justify-center gap-2 rounded-lg border border-line bg-canvas/40 text-center">
+                <ImageUp className="h-6 w-6 text-slate-400" />
+                <p className="text-[12px] text-muted">Your photo appears here</p>
+              </div>
+            )}
+            <PhotoVerdict result={photoResult} />
+          </div>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">Optional second check · Blink challenge</h2>
+            <p className="card-sub">
+              For a live camera only: 8 frames over about 1.5 seconds. Blink once — a still photo
+              or paused video cannot blink.
+            </p>
+          </div>
+          <Camera className="h-4 w-4 text-slate-400" />
+        </div>
+        <div className="grid grid-cols-2 items-start gap-6 px-5 py-4">
+          <div>
             <div className="relative overflow-hidden rounded-lg border border-line bg-slate-900">
               <video
                 ref={videoRef}
@@ -265,7 +343,6 @@ export default function Liveness() {
                 </div>
               ) : null}
             </div>
-
             <div className="mt-3 flex gap-2">
               {camera ? (
                 <button onClick={stopCamera} className="btn-ghost flex-1">
@@ -284,11 +361,8 @@ export default function Liveness() {
                 {busy === 'blink' ? <Spinner label="Capturing…" /> : 'Capture & check'}
               </button>
             </div>
-
-            <div className="my-3 flex items-center gap-2 text-[10px] uppercase tracking-wider text-slate-400">
-              <span className="h-px flex-1 bg-line" /> or upload frames <span className="h-px flex-1 bg-line" />
-            </div>
-
+          </div>
+          <div>
             <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 hover:bg-canvas">
               <span className="text-[12px] text-slate-600">
                 {blinkFiles.length ? `${blinkFiles.length} frames selected` : 'Select burst frames'}
@@ -319,15 +393,18 @@ export default function Liveness() {
             >
               Check uploaded frames
             </button>
-            <Verdict result={blinkResult} />
+            <BlinkVerdict result={blinkResult} />
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       <SectionNote>
-        Liveness is a risk signal, not a guarantee. The passive score is calibrated against the real
-        enrollment photos on this machine; printed and screen attacks are simulated proxies until
-        real spoof captures are collected. See BLOCKED.md.
+        The photo checker is calibrated on the real faces and the print/screen/replay samples on
+        this machine (<code className="font-mono">python scripts/train_liveness.py</code> to
+        retrain). On those training faces it catches most prints and replays; phone screens are the
+        hardest and some still pass. Drop real print/screen captures into{' '}
+        <code className="font-mono">liveness_data/print|screen</code> and retrain for honest numbers.
+        Liveness is a signal, not a guarantee — see BLOCKED.md.
       </SectionNote>
     </div>
   )

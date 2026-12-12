@@ -100,7 +100,8 @@ def main():
             failures.append(name)
 
     health = json.loads(urllib.request.urlopen(BASE + "/api/health").read())
-    check("health", health["status"] == "ok" and health["templates"] == 34, health)
+    baseline_templates = health["templates"]
+    check("health", health["status"] == "ok" and baseline_templates > 0, health)
 
     session = post_json(
         "/api/sessions",
@@ -212,7 +213,7 @@ def main():
         removed,
     )
     after = json.loads(urllib.request.urlopen(BASE + "/api/health").read())
-    check("template count restored", after["templates"] == 34, after["templates"])
+    check("template count restored", after["templates"] == baseline_templates, after["templates"])
 
     manual_session = post_json(
         "/api/sessions",

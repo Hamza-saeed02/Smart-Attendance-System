@@ -88,4 +88,5 @@ export const api = {
   metrics: () => request('/api/metrics'),
   figureUrl: (name) => `${BASE}/api/figures/${name}`,
   liveness: (form) => request('/api/liveness', { method: 'POST', body: form }),
+  liveFrame: (form) => request('/api/live-frame', { method: 'POST', body: form }),
 }

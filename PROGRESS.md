@@ -137,3 +137,28 @@ implemented and verified.
   script 15/15; manual UI screenshots `runs/ui_mark_manual2.png`,
   `runs/ui_sessions5.png`, `runs/ui_review3.png`.
 - Demo DB tidied back to 4 AI sessions, 20 marks, 5 students, 1 roster.
+
+## 2026-12-12 — no native confirms, photo-first liveness, live camera
+
+- Removed every `window.confirm` (session delete/clear, manual clear, student
+  delete): the action runs immediately and a toast reports the result.
+- Liveness page rebuilt around the single-photo check: upload one photo ->
+  Real person / Printed photo suspected / Phone screen suspected, per face.
+  Blink challenge moved below as an optional second check.
+- `scripts/liveness.py`: `photo_features` (LBP distance, sharpness, gradient,
+  FFT HF/MF energy, moire peak + peak fraction, noise, saturation) feeding a
+  logistic model `runs/liveness_model.npz`; `check_photo_all` scores every
+  face. Falls back to calibrated LBP distance without a model.
+- `scripts/train_liveness.py`: trains on real enrollment/test faces vs
+  print/screen/replay samples (`runs/spoof_images`, or real captures dropped
+  into `liveness_data/print|screen|replay|real`). Training accuracy on 314
+  faces: real 88/98, print 70/72, replay 69/72, screen 40/72 (screens are the
+  weak spot; samples are synthetic proxies, so treat as optimistic).
+- Live camera attendance: Mark page Photos / Live camera / Manual. Browser
+  sends a frame about every 1.2 s to `POST /api/live-frame`, which matches
+  roster faces, marks present once per session (source `live camera`), and
+  returns an annotated frame + seen/marked lists.
+- Verified: live-frame API test 4/4 (5 marked, repeat frame idempotent,
+  real photo live 5/5, print photo spoof 0/5); `smoke_api.py` 21/21
+  (baseline-relative template count), `smoke_ui.py` 11/11; screenshots
+  `runs/ui_liveness3.png`, `runs/ui_mark_live.png`.

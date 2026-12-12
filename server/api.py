@@ -486,6 +486,67 @@ def delete_session(session_id: int):
 
 # ---------------------------------------------------------------- marking
 
+@router.post("/live-frame")
+async def live_frame(session_id: int = Form(...), file: UploadFile = File(...)):
+    """One live webcam frame: match roster faces and mark them present.
+
+    Called repeatedly by the Mark page while the camera is on. Idempotent per
+    session, so a student standing in front of the camera is marked once.
+    """
+    image = _decode(await file.read())
+    conn = db.connect()
+    try:
+        session = conn.execute(
+            "SELECT s.*, c.code FROM sessions s JOIN courses c ON c.id = s.course_id WHERE s.id = ?",
+            (session_id,),
+        ).fetchone()
+        if not session:
+            raise HTTPException(status_code=404, detail="session not found")
+        names, ids, vectors = _load_templates(conn, session["course_id"])
+        recognizer = create_recognizer()
+        faces = detect_faces(image, score=0.85, min_size=20)
+
+        seen, marked, already = [], [], []
+        unknown, results = 0, []
+        for face in faces:
+            vector = embed_face(recognizer, image, face)
+            sims = vectors @ vector
+            best = int(np.argmax(sims))
+            name, score = names[best], float(sims[best])
+            if score < ACCEPT:
+                unknown += 1
+                results.append(("unknown", score))
+                continue
+            status = "review" if score < ACCEPT + REVIEW_BAND else "ok"
+            results.append((name, score))
+            entry = {"student": name, "confidence": round(score, 4), "status": status}
+            seen.append(entry)
+            try:
+                conn.execute(
+                    "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (ids[name], session["code"], session["date"], db.now(),
+                     round(score, 4), status, "live camera", session_id),
+                )
+                marked.append(entry)
+            except sqlite3.IntegrityError:
+                already.append(entry)
+        if marked:
+            db.audit(conn, "attendance.live",
+                     f"session={session_id} marked={[m['student'] for m in marked]}")
+            conn.commit()
+        return {
+            "faces": len(faces),
+            "seen": seen,
+            "marked": marked,
+            "already": already,
+            "unknown": unknown,
+            "annotated": _annotate(image, faces, results),
+        }
+    finally:
+        conn.close()
+
+
 @router.post("/mark")
 async def mark(
     session_id: int = Form(...),
@@ -751,13 +812,14 @@ async def liveness(strategy: str = Form("lbp"), files: List[UploadFile] = File(.
     images = [_decode(await upload.read()) for upload in files]
     if strategy == "blink":
         result = liveness_logic.check_blink(images)
-    else:
-        faces = detect_faces(images[0], score=0.85, min_size=20)
-        if not faces:
-            raise HTTPException(status_code=422, detail="no face found")
-        face = max(faces, key=lambda item: item[2] * item[3])
-        result = liveness_logic.check_lbp(images[0], face)
+        result["file"] = files[0].filename
+        result["strategy"] = strategy
+        return result
 
+    # Passive single-photo check: every face in the photo, real vs
+    # printed photo / phone screen.
+    result = liveness_logic.check_photo_all(images[0])
+    if result["verdict"] == "unknown":
+        raise HTTPException(status_code=422, detail="no face found")
     result["file"] = files[0].filename
-    result["strategy"] = strategy
     return result

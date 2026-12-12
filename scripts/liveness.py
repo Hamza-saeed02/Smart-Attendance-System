@@ -1,11 +1,15 @@
 """Liveness (anti-spoofing) with two independent strategies.
 
-Strategy A - passive LBP texture:
-    A printed photo or a phone screen changes the high-frequency texture of a
-    face. We describe each face with a 256-bin Local Binary Pattern histogram
-    and measure the chi-square distance from the average histogram of the real
-    enrollment photos. The score is 0.5 at the calibrated distance, so the
-    verdict is `live` when score >= 0.50.
+Strategy A - passive single-photo check (the main check):
+    Upload ONE photo of a face (or a class photo). Each detected face gets
+    hand-crafted texture features: LBP chi-square distance to real enrollment
+    faces, sharpness (Laplacian variance, gradient), FFT high-frequency energy
+    and moire peak (screens), colour saturation and residual noise. A small
+    logistic model (`runs/liveness_model.npz`, trained by
+    `scripts/train_liveness.py` on real faces vs print/screen/replay samples)
+    combines them into a spoof probability. Verdicts: `live` (real person) or
+    `spoof`, with a heuristic guess of print vs screen. If no trained model
+    exists, it falls back to the calibrated LBP distance alone.
 
 Strategy B - active blink challenge:
     A still photo or a replayed video cannot blink. We take a short burst of
@@ -35,6 +39,9 @@ from common import DATASET_ROOT, ROOT, detect_faces, read_image
 
 RUNS = ROOT / "runs"
 REFERENCE_PATH = RUNS / "lbp_reference.npz"
+MODEL_PATH = RUNS / "liveness_model.npz"
+FEATURE_NAMES = ("lbp_dist", "log_laplacian", "gradient", "fft_hf", "fft_mf",
+                 "log_moire_peak", "noise", "saturation", "fft_peak_fraction")
 SKIP_DIRS = {"test", "_crops", "_clusters", "_duplicates", "_unused"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 LIVE_THRESHOLD = 0.50
@@ -136,6 +143,135 @@ def reference_model(force=False):
 # --------------------------------------------------------------- strategies
 
 
+def photo_features(image, face):
+    """Texture features that separate a real face from print/screen photos."""
+    crop = crop_face(image, face)
+    if crop.size == 0:
+        return None
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    resized = cv2.resize(gray, (112, 112)).astype(np.float32)
+    mean, _ = reference_model()
+    distance = chi_square(lbp_histogram(gray), mean)
+    laplacian = float(cv2.Laplacian(resized, cv2.CV_32F).var())
+    gx = cv2.Sobel(resized, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(resized, cv2.CV_32F, 0, 1, ksize=3)
+    gradient = float(np.mean(np.sqrt(gx * gx + gy * gy)))
+    spectrum = np.abs(np.fft.fftshift(np.fft.rfft2(resized - resized.mean()))) ** 2
+    height, width = spectrum.shape
+    yy, xx = np.ogrid[:height, :width]
+    radius = np.sqrt((yy - height // 2) ** 2 + (xx - width // 2) ** 2)
+    total = float(spectrum.sum()) + 1e-9
+    hf = float(spectrum[radius > 35].sum() / total)
+    mf = float(spectrum[(radius > 12) & (radius <= 35)].sum() / total)
+    annulus = spectrum[(radius > 20) & (radius < 50)]
+    annulus_median = float(np.median(annulus)) + 1e-9 if annulus.size else 1e-9
+    peak = float(annulus.max() / annulus_median) if annulus.size else 0.0
+    peak_fraction = float(np.mean(annulus > 20 * annulus_median)) if annulus.size else 0.0
+    residual = resized - cv2.GaussianBlur(resized, (3, 3), 0)
+    noise = float(np.median(np.abs(residual)))
+    saturation = (
+        float(np.mean(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)[:, :, 1]))
+        if crop.ndim == 3 else 0.0
+    )
+    return np.array([
+        distance, np.log1p(laplacian), gradient, hf, mf,
+        np.log1p(peak), noise, saturation, peak_fraction,
+    ], dtype=np.float64)
+
+
+def _load_model():
+    if not MODEL_PATH.exists():
+        return None
+    try:
+        data = np.load(MODEL_PATH)
+        return data["weights"], float(data["bias"]), data["mean"], data["std"]
+    except Exception:
+        return None
+
+
+def check_photo(image, face):
+    """Single-photo liveness: real face vs printed photo / phone screen."""
+    features = photo_features(image, face)
+    if features is None:
+        return {"strategy": "photo", "verdict": "unknown", "score": 0.0,
+                "threshold": LIVE_THRESHOLD, "detail": "face too small"}
+    model = _load_model()
+    if model is None:
+        result = check_lbp(image, face)
+        result["strategy"] = "photo"
+        result["suspected_source"] = None
+        result["features"] = {
+            name: round(float(value), 4)
+            for name, value in zip(FEATURE_NAMES, features)
+        }
+        return result
+
+    weights, bias, mean, std = model
+    z = float(np.dot(weights, (features - mean) / std) + bias)
+    spoof_probability = 1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z))))
+    live_score = 1.0 - float(spoof_probability)
+    verdict = "live" if spoof_probability < 0.5 else "spoof"
+    suspected = None
+    if verdict == "spoof":
+        # Screens keep sharpness but add a strong FFT moire peak; prints lose
+        # sharpness/saturation. Heuristic label only - the verdict is the model.
+        suspected = (
+            "phone screen" if features[5] > 6.5 and features[1] > 6.0 else "printed photo"
+        )
+    detail = (
+        f"Real-face probability {live_score:.2f}. "
+        f"LBP distance {features[0]:.4f}, sharpness {np.exp(features[1]) - 1:.0f}, "
+        f"FFT moire peak {np.exp(features[5]) - 1:.0f}, saturation {features[7]:.0f}."
+    )
+    if suspected:
+        detail += f" Looks like a {suspected} held to the camera."
+    return {
+        "strategy": "photo",
+        "verdict": verdict,
+        "score": round(live_score, 4),
+        "spoof_probability": round(float(spoof_probability), 4),
+        "threshold": 0.5,
+        "suspected_source": suspected,
+        "detail": detail,
+        "features": {
+            name: round(float(value), 4)
+            for name, value in zip(FEATURE_NAMES, features)
+        },
+    }
+
+
+def check_photo_all(image):
+    """Run the photo check on every face in an image."""
+    faces = detect_faces(image, score=0.85, min_size=20)
+    if not faces:
+        return {"strategy": "photo", "verdict": "unknown", "score": 0.0,
+                "threshold": 0.5, "faces": 0,
+                "detail": "no face detected in the photo"}
+    results = [check_photo(image, face) for face in faces]
+    live = sum(1 for item in results if item["verdict"] == "live")
+    spoof = len(results) - live
+    score = float(np.mean([item["score"] for item in results]))
+    suspected = None
+    if spoof:
+        labels = [item.get("suspected_source") for item in results if item.get("suspected_source")]
+        suspected = max(set(labels), key=labels.count) if labels else "printed photo or screen"
+    return {
+        "strategy": "photo",
+        "verdict": "live" if spoof == 0 else "spoof",
+        "score": round(score, 4),
+        "threshold": 0.5,
+        "faces": len(results),
+        "live_faces": live,
+        "spoof_faces": spoof,
+        "suspected_source": suspected,
+        "detail": (
+            f"{live} of {len(results)} face(s) look real, {spoof} look like a "
+            "printed photo or screen."
+        ),
+        "face_results": results,
+    }
+
+
 def check_lbp(image, face):
     mean, _ = reference_model()
     hist = face_histogram(image, face)
@@ -211,10 +347,9 @@ def check_image(path, strategy="lbp"):
             "threshold": LIVE_THRESHOLD,
             "detail": "no face detected in the frame",
         }
-    face = max(faces, key=lambda item: item[2] * item[3])
     if strategy == "blink":
         return check_blink([image])
-    return check_lbp(image, face)
+    return check_photo_all(image)
 
 
 def check_frames(paths, strategy="blink"):

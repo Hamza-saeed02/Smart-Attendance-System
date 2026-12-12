@@ -17,11 +17,15 @@ Assignment 4 — Complex Computing Problem, BSCS 5, Bahria University.
 - Manual class register: every student on the roster is listed and can be marked
   present or absent with one click; entries can be cleared individually or for
   the whole session
+- Live camera attendance: enrolled students appearing in a webcam frame are
+  recognised (roster-scoped) and marked present automatically
 - Scores below 0.48 are reported as unknown, 0.48–0.55 are marked but flagged
 - Teacher review queue with accept / reject / manual entry (roster-scoped)
 - Courses and sessions, inline new-course creation, per-session CSV export;
   sessions can be cleared or deleted for a fresh start
-- Passive texture liveness check + active blink challenge (webcam burst)
+- Passive single-photo liveness check (real face vs printed photo / phone
+  screen, trained by `scripts/train_liveness.py`) + active blink challenge
+  (webcam burst)
 - Evaluation page with EER, ROC/DET plots and a threshold explorer
 
 ## Requirements
@@ -74,6 +78,9 @@ python scripts/evaluate_all.py
 
 # 5. liveness on one photo
 python scripts/liveness.py --image path/to/face.jpg
+
+# 5b. (re)train the passive photo liveness model (real vs print/screen)
+python scripts/train_liveness.py
 ```
 
 Optional checks:

@@ -84,10 +84,6 @@ export default function Sessions() {
   }
 
   async function clearMarks(session) {
-    const confirmed = window.confirm(
-      `Clear all ${session.marks} attendance entries in ${session.course_code} ${session.date}? The session and roster stay.`,
-    )
-    if (!confirmed) return
     try {
       const data = await api.clearSessionMarks(session.id)
       push(`${data.removed} entr${data.removed === 1 ? 'y' : 'ies'} cleared`)
@@ -98,10 +94,6 @@ export default function Sessions() {
   }
 
   async function removeSession(session) {
-    const confirmed = window.confirm(
-      `Delete the ${session.course_code} session on ${session.date} ${session.start_time ?? ''}? This also removes its ${session.marks} attendance entries. This cannot be undone.`,
-    )
-    if (!confirmed) return
     try {
       const data = await api.deleteSession(session.id)
       push(`Session deleted · ${data.marks_removed} entr${data.marks_removed === 1 ? 'y' : 'ies'} removed`)
