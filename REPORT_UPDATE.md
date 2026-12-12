@@ -17,13 +17,16 @@ of the class and expose a register a teacher can review and export.
 
 **Functional requirements**
 
-1. Enroll a student from several photos; no model training by the operator.
-2. Detect all faces in a class photo and identify enrolled students.
+1. Enroll a student into a course from several photos, or add them manual-only;
+   no model training by the operator.
+2. Detect all faces in a class photo and identify students on that course's
+   roster only.
 3. Never force a match: strangers must be reported as unknown.
 4. One mark per student per session; repeat uploads must not duplicate.
 5. Teacher review queue for uncertain matches and manual correction.
-6. Courses, sessions, CSV export, audit trail.
-7. Liveness check against a printed photo or a replayed screen.
+6. Courses, sessions, per-course rosters, CSV export, audit trail.
+7. Manual class register: mark present/absent, clear one entry, clear a session.
+8. Liveness check against a printed photo or a replayed screen.
 
 **Non-functional requirements**
 
@@ -38,8 +41,8 @@ of the class and expose a register a teacher can review and export.
 |---|---|---|
 | Accuracy vs speed | 3-scale YuNet detection + SFace; 133 ms/photo detection, 8.4 ms/face embedding | `runs/latency.csv` |
 | Security vs convenience | Accept at 0.48, flag 0.48–0.55 for review | `runs/ablation.csv` |
-| Privacy vs utility | Embeddings only; no raw images in the DB; attendance history kept but anonymised on delete | `templates`, `audit_log` schema |
-| Fairness vs automation | Unknown faces rejected rather than guessed; uncertain matches routed to a human | 8/8 unknown rejected, 0 wrong identities in 4 conditions |
+| Privacy vs utility | Embeddings only; no raw images in the DB; attendance history kept but anonymised on delete; students may opt out of photos and still be marked manually | `templates`, `course_students`, `audit_log` schema |
+| Fairness vs automation | Unknown faces rejected rather than guessed; uncertain matches routed to a human; recognition is scoped to each course's roster | 8/8 unknown rejected, 0 wrong identities in 4 conditions |
 
 ---
 
@@ -87,6 +90,7 @@ React SPA (web/)  ──/api──▶  FastAPI (server/)  ──▶  scripts/ (r
 - `students(id, name, created_at)`
 - `templates(id, student_id, vector BLOB, source, face_width, created_at)`
 - `courses(id, code, title, teacher, created_at)`
+- `course_students(course_id, student_id, created_at)` — the roster that scopes recognition
 - `sessions(id, course_id, date, start_time, room, created_at)`
 - `attendance(id, student_id, course, session, marked_at, confidence, status,
   source, session_id)` with `UNIQUE(student_id, session_id)`
@@ -97,18 +101,28 @@ same day then collided — caught by the API smoke test (second session marked
 0 students, 5 duplicates). Migrated to `(student, session_id)`; verified that two
 2026-12-12 sessions can each mark the same 5 students.
 
-**API** (`server/api.py`): health, students (list/enroll/delete), courses,
-sessions, mark, attendance (list/patch/manual/csv), metrics, figures, liveness.
+Schema v4 adds `course_students`. Templates stay attached to the student (one
+enrollment serves every course), but `_load_templates` joins through the roster,
+so only students registered for the selected course can be matched. Existing
+attendance was backfilled into rosters by the migration.
+
+**API** (`server/api.py`): health, students (list/enroll/delete, optionally
+course-scoped), courses (list/create, roster list/add/remove), sessions
+(list/create/delete), per-session roster and present/absent/clear, session clear,
+mark, attendance (list/patch/manual/csv), metrics, figures, liveness.
 
 **UI** (`web/`): Dashboard, Mark, Review, Students, Courses & sessions, Liveness,
 Evaluation. Mark accepts a queue of photos (add, remove, clear) and returns one
-annotated frame per photo. Confidence badges: green ≥0.60, amber 0.48–0.60, red
-unknown.
+annotated frame per photo. It also has a manual register listing the whole
+course roster: Present/Absent per row, clear-entry, add-student-to-this-class,
+and clear-session. Confidence badges: green ≥0.60, amber 0.48–0.60, red unknown.
 
 **Courses** are seeded on `init_db.py`: AI, DAA (Design and Analysis of
 Algorithms), OS (Operating Systems), CA (Computer Architecture), TA (Theory of
-Automata). The Courses & sessions page lists them; the New session form picks
-any of them.
+Automata). The Courses & sessions page lists roster/session counts; the New
+session form creates a course inline and selects it immediately, so a new time
+slot never needs a separate trip to another page. Students can be enrolled into a
+course with photos or manual-only.
 
 ---
 
@@ -135,6 +149,15 @@ any of them.
    per-photo annotated frame plus totals. Duplicate protection is the same
    `(student_id, session_id)` constraint, so a student appearing in two photos is
    marked once and reported as a duplicate in the second.
+9. **Course-scoped recognition.** `_load_templates(conn, course_id)` joins
+   templates to `course_students`. A student enrolled in AI only is invisible to
+   a CA session: their face is reported as unknown rather than a false match.
+   Manual and absent entries are restricted to the roster too; the API rejects a
+   mark for a student outside it (400).
+10. **Manual-only students.** `POST /api/students` accepts zero photos when a
+    course is supplied. The student is added to the roster, appears in the manual
+    register, and never enters the matching matrix. This is the consent opt-out
+    path for students who do not want their photos used.
 
 ---
 
@@ -230,19 +253,21 @@ gap in the evaluation; see `BLOCKED.md`.
 
 ### 5.7 System / UI verification
 
-- `python scripts/smoke_api.py` — 16/16 checks: mark group photo (5 faces, 5
+- `python scripts/smoke_api.py` — 21/21 checks: mark group photo (5 faces, 5
   marked), repeat upload (0 new, 5 duplicates), two-photo batch (9 faces, 5
   marked, 4 duplicates, one annotated frame per photo), stranger photo (12
   faces, 0 marked, 8 unknown), CSV header, metrics (48 thresholds, EER 0),
   passive liveness (live, 0.870), blink replay (spoof, 0.0), temporary
-  enrollment and delete (templates removed, count restored to 34), manual mark
-  and its duplicate rejection (409).
+  enrollment and delete (templates removed, count restored to 34), course roster
+  sizes, course roster endpoint (5), session roster (all absent, present toggle,
+  clear toggle), manual mark and its duplicate rejection (409), clear-session.
 - `python scripts/smoke_ui.py` — 11/11 checks: index, hashed bundle, stylesheet,
   six SPA routes.
-- Headless Chrome screenshots of all seven routes at 1600×1100
-  (`runs/ui_*.png`) were inspected: no clipped tables, no overlap, session
-  menus show course · date · start time, and the liveness cards size to their
-  content. Interactions (drag-drop, webcam) still need a human — `BLOCKED.md`.
+- Headless Chrome screenshots of the main routes at 1600×1300
+  (`runs/ui_*.png`) were inspected: the manual register uses one compact
+  Present/Absent control per student, the session form exposes an inline New
+  course panel, and the review page lists only roster students. Interactions
+  (drag-drop, webcam) still need a human — `BLOCKED.md`.
 
 ---
 
@@ -261,11 +286,15 @@ gap in the evaluation; see `BLOCKED.md`.
 4. **Privacy vs utility.** Embeddings-only storage limits breach damage but also
    removes the ability to visually audit a disputed mark; the system keeps the
    source *filename* and confidence, not the image. Aggregated analytics across
-   courses are possible but out of scope.
+   courses are possible but out of scope. Adding manual-only students is the
+   explicit opt-out: they are counted in attendance but contribute no biometric
+   template, at the cost of teacher effort.
 5. **Fairness.** With 5 participants the system cannot support demographic
    claims. Small faces, glasses and darker skin under poor light are the known
    risk areas; the unknown-rejection rule converts some of that risk into missed
    marks rather than misidentification, which is the safer failure for attendance.
+   Course-scoped matching also stops a student appearing in the wrong register
+   just because they are enrolled elsewhere.
 6. **Liveness** shows the classic passive/active trade-off: LBP is ~1.5 ms and
    invisible to the user but weak on screens; blink is ~2.5 s and defeats static
    replay but is defeated by a blinking video.

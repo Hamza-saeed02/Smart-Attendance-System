@@ -27,6 +27,23 @@ def post_json(path, payload):
     return json.loads(urllib.request.urlopen(req).read())
 
 
+def get_json(path):
+    return json.loads(urllib.request.urlopen(BASE + path).read())
+
+
+def put_json(path, payload):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(
+        BASE + path, data=data, headers={"Content-Type": "application/json"}, method="PUT"
+    )
+    return json.loads(urllib.request.urlopen(req).read())
+
+
+def delete_json(path):
+    req = urllib.request.Request(BASE + path, method="DELETE")
+    return json.loads(urllib.request.urlopen(req).read())
+
+
 def post_file(path, fields, filefield, filepath):
     boundary = uuid.uuid4().hex
     body = b""
@@ -202,6 +219,37 @@ def main():
         {"course_id": 1, "date": "2026-12-12",
          "start_time": datetime.now().strftime("%H:%M:%S") + "m", "room": "Lab 3"},
     )
+
+    courses = get_json("/api/courses")
+    check(
+        "courses expose roster sizes",
+        all("students" in course for course in courses)
+        and any(course["code"] == "AI" and course["students"] == 5 for course in courses),
+        [(course["code"], course["students"]) for course in courses],
+    )
+    course_roster = get_json("/api/courses/1/students")
+    check("course roster endpoint", len(course_roster) == 5, len(course_roster))
+
+    register = get_json(f"/api/sessions/{manual_session['id']}/roster")
+    check(
+        "session roster starts all absent",
+        register["course_code"] == "AI"
+        and len(register["roster"]) == 5
+        and register["present"] == 0,
+        f"{register['present']} present / {len(register['roster'])} rows",
+    )
+    put_json(f"/api/sessions/{manual_session['id']}/attendance/1", {"state": "present"})
+    register = get_json(f"/api/sessions/{manual_session['id']}/roster")
+    check(
+        "roster present toggle",
+        register["present"] == 1
+        and next(row for row in register["roster"] if row["id"] == 1)["state"] == "manual",
+        f"{register['present']} present",
+    )
+    put_json(f"/api/sessions/{manual_session['id']}/attendance/1", {"state": "clear"})
+    register = get_json(f"/api/sessions/{manual_session['id']}/roster")
+    check("roster clear toggle", register["present"] == 0, f"{register['present']} present")
+
     manual = post_json(
         "/api/attendance/manual",
         {"session_id": manual_session["id"], "student_id": 1},
@@ -217,6 +265,9 @@ def main():
     except urllib.error.HTTPError as error:
         duplicate_manual = error.code == 409
     check("manual duplicate rejected", duplicate_manual)
+
+    cleared = delete_json(f"/api/sessions/{manual_session['id']}/attendance")
+    check("clear session entries", cleared["removed"] == 1, cleared)
 
     # Keep the demo database tidy: remove the two registers this run created.
     # Attendance rows go first (no ON DELETE CASCADE by design).

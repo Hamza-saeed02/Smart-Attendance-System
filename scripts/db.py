@@ -50,6 +50,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     UNIQUE(course_id, date, start_time)
 );
 
+CREATE TABLE IF NOT EXISTS course_students (
+    course_id  INTEGER NOT NULL REFERENCES courses(id),
+    student_id INTEGER NOT NULL REFERENCES students(id),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (course_id, student_id)
+);
+
 CREATE TABLE IF NOT EXISTS attendance (
     id          INTEGER PRIMARY KEY,
     student_id  INTEGER NOT NULL REFERENCES students(id),
@@ -154,7 +161,7 @@ def init(path=DB_PATH, seed=True):
         conn.execute("ALTER TABLE students ADD COLUMN created_at TEXT")
 
     conn.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')"
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '4')"
     )
 
     if seed:
@@ -174,6 +181,25 @@ def init(path=DB_PATH, seed=True):
         )
 
     _migrate_attendance_key(conn)
+
+    # Schema v4: recognition is scoped to a course roster. Seed an empty roster
+    # from legacy data - every existing student in AI (their only course), plus
+    # anyone who has attendance in another course.
+    roster_size = conn.execute("SELECT COUNT(*) FROM course_students").fetchone()[0]
+    if roster_size == 0:
+        ai = conn.execute("SELECT id FROM courses WHERE code = 'AI'").fetchone()
+        if ai:
+            conn.execute(
+                "INSERT OR IGNORE INTO course_students(course_id, student_id, created_at) "
+                "SELECT ?, id, ? FROM students WHERE name NOT LIKE 'deleted_%'",
+                (ai["id"], now()),
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO course_students(course_id, student_id, created_at) "
+            "SELECT s.course_id, a.student_id, ? FROM attendance a "
+            "JOIN sessions s ON s.id = a.session_id",
+            (now(),),
+        )
 
     conn.commit()
     conn.close()

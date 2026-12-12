@@ -116,3 +116,24 @@ consent forms, team contribution table.
 
 Resume here: human-only items in BLOCKED.md; feature requests from the user are
 implemented and verified.
+
+## 2026-12-12 — course rosters, manual register, session lifecycle
+
+- Schema v4: `course_students(course_id, student_id)` scopes recognition to the
+  selected course. Migration backfills AI and any historical attendance rosters.
+- `server/api.py`: roster list/add/remove; session roster with present/absent/
+  clear; clear-session; student enrollment accepts zero photos (manual-only);
+  course list returns roster size. `_load_templates` now joins the roster.
+- Mark page: Photos/Manual switch. Manual lists the full roster with one compact
+  Present/Absent control per row, per-entry clear, Add student to this class
+  (photos optional), Clear entries in this session. Deep link `?mode=manual`.
+- Sessions page: New session has an inline New course panel; the created course
+  is selected immediately. Sessions can be cleared or deleted.
+- Students page: course filter, per-course chips, Add to course, optional photos.
+- Review manual entry now lists only the session's roster and disables students
+  already marked.
+- Tests: `smoke_api.py` 21/21 (course roster sizes, roster endpoint, default
+  absent, present/clear toggles, clear-session); `smoke_ui.py` 11/11; roster API
+  script 15/15; manual UI screenshots `runs/ui_mark_manual2.png`,
+  `runs/ui_sessions5.png`, `runs/ui_review3.png`.
+- Demo DB tidied back to 4 AI sessions, 20 marks, 5 students, 1 roster.

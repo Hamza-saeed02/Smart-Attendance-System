@@ -33,12 +33,18 @@ def _decode(upload_bytes: bytes):
     return image
 
 
-def _load_templates(conn):
+def _load_templates(conn, course_id):
     rows = conn.execute(
-        "SELECT s.name, s.id, t.vector FROM templates t JOIN students s ON s.id = t.student_id"
+        "SELECT s.name, s.id, t.vector FROM templates t "
+        "JOIN students s ON s.id = t.student_id "
+        "JOIN course_students cs ON cs.student_id = s.id AND cs.course_id = ?",
+        (course_id,),
     ).fetchall()
     if not rows:
-        raise HTTPException(status_code=409, detail="no enrolled students")
+        raise HTTPException(
+            status_code=409,
+            detail="no face photos enrolled in this course — add photos or mark attendance manually",
+        )
     names = [r["name"] for r in rows]
     ids = {r["name"]: r["id"] for r in rows}
     vectors = np.array([np.frombuffer(r["vector"], dtype=np.float32) for r in rows])
@@ -92,10 +98,11 @@ def health():
         return {
             "status": "ok",
             "students": conn.execute(
-                "SELECT COUNT(DISTINCT student_id) FROM templates"
+                "SELECT COUNT(*) FROM students WHERE name NOT LIKE 'deleted_%'"
             ).fetchone()[0],
             "templates": conn.execute("SELECT COUNT(*) FROM templates").fetchone()[0],
             "sessions": conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],
+            "rosters": conn.execute("SELECT COUNT(*) FROM course_students").fetchone()[0],
         }
     finally:
         conn.close()
@@ -104,27 +111,49 @@ def health():
 # ---------------------------------------------------------------- students
 
 @router.get("/students")
-def list_students():
+def list_students(course_id: Optional[int] = None):
     conn = db.connect()
     try:
-        rows = conn.execute(
-            "SELECT s.id, s.name, s.created_at, COUNT(t.id) AS templates "
+        sql = (
+            "SELECT s.id, s.name, s.created_at, COUNT(DISTINCT t.id) AS templates, "
+            "(SELECT GROUP_CONCAT(c.code, ',') FROM course_students cs "
+            " JOIN courses c ON c.id = cs.course_id WHERE cs.student_id = s.id) AS course_codes, "
+            "(SELECT GROUP_CONCAT(cs.course_id, ',') FROM course_students cs "
+            " WHERE cs.student_id = s.id) AS course_ids "
             "FROM students s LEFT JOIN templates t ON t.student_id = s.id "
-            "WHERE s.name NOT LIKE 'deleted_%' GROUP BY s.id ORDER BY s.name"
-        ).fetchall()
-        return [dict(r) for r in rows]
+            "WHERE s.name NOT LIKE 'deleted_%'"
+        )
+        params = ()
+        if course_id:
+            sql += (
+                " AND s.id IN (SELECT cs.student_id FROM course_students cs "
+                "WHERE cs.course_id = ?)"
+            )
+            params = (course_id,)
+        sql += " GROUP BY s.id ORDER BY s.name"
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
     finally:
         conn.close()
 
 
 @router.post("/students", status_code=201)
-async def create_student(name: str = Form(...), files: List[UploadFile] = File(...)):
+async def create_student(
+    name: str = Form(...),
+    course_id: Optional[int] = Form(None),
+    files: Optional[List[UploadFile]] = File(None),
+):
     conn = db.connect()
-    recognizer = create_recognizer()
     try:
         clean = name.strip().lower().replace(" ", "_")
         if not clean:
             raise HTTPException(status_code=400, detail="name required")
+        if course_id is not None:
+            course = conn.execute(
+                "SELECT id FROM courses WHERE id = ?", (course_id,)
+            ).fetchone()
+            if not course:
+                raise HTTPException(status_code=404, detail="course not found")
+
         row = conn.execute("SELECT id FROM students WHERE name = ?", (clean,)).fetchone()
         if row:
             student_id = row["id"]
@@ -133,8 +162,10 @@ async def create_student(name: str = Form(...), files: List[UploadFile] = File(.
                 "INSERT INTO students(name, created_at) VALUES (?, ?)", (clean, db.now())
             ).lastrowid
 
+        uploads = list(files or [])
+        recognizer = create_recognizer() if uploads else None
         added, rejected = 0, []
-        for upload in files:
+        for upload in uploads:
             image = _decode(await upload.read())
             faces = detect_faces(image, score=0.85, min_size=20)
             if not faces:
@@ -153,13 +184,30 @@ async def create_student(name: str = Form(...), files: List[UploadFile] = File(.
             )
             added += 1
 
-        if added == 0:
+        if added == 0 and course_id is None:
             conn.rollback()
-            raise HTTPException(status_code=422, detail={"message": "no usable photos", "rejected": rejected})
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "no usable photos", "rejected": rejected},
+            )
 
-        db.audit(conn, "student.enroll", f"{clean}: {added} templates")
+        if course_id is not None:
+            conn.execute(
+                "INSERT OR IGNORE INTO course_students(course_id, student_id, created_at) "
+                "VALUES (?, ?, ?)",
+                (course_id, student_id, db.now()),
+            )
+
+        scope = f"course={course_id}" if course_id is not None else "global"
+        db.audit(conn, "student.enroll", f"{clean}: {added} templates {scope}")
         conn.commit()
-        return {"id": student_id, "name": clean, "templates": added, "rejected": rejected}
+        return {
+            "id": student_id,
+            "name": clean,
+            "templates": added,
+            "rejected": rejected,
+            "course_id": course_id,
+        }
     finally:
         conn.close()
 
@@ -174,6 +222,7 @@ def delete_student(student_id: int):
         templates = conn.execute(
             "DELETE FROM templates WHERE student_id = ?", (student_id,)
         ).rowcount
+        conn.execute("DELETE FROM course_students WHERE student_id = ?", (student_id,))
         conn.execute("UPDATE students SET name = ? WHERE id = ?", (f"deleted_{student_id}", student_id))
         db.audit(conn, "student.delete", f"id={student_id} templates={templates}")
         conn.commit()
@@ -189,7 +238,9 @@ def list_courses():
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT c.*, (SELECT COUNT(*) FROM sessions s WHERE s.course_id = c.id) AS sessions "
+            "SELECT c.*, "
+            "(SELECT COUNT(*) FROM sessions s WHERE s.course_id = c.id) AS sessions, "
+            "(SELECT COUNT(*) FROM course_students cs WHERE cs.course_id = c.id) AS students "
             "FROM courses c ORDER BY c.code"
         ).fetchall()
         return [dict(r) for r in rows]
@@ -207,13 +258,70 @@ def create_course(payload: CourseIn):
         conn.close()
 
 
+class RosterIn(BaseModel):
+    student_id: int
+
+
+@router.get("/courses/{course_id}/students")
+def course_roster(course_id: int):
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT s.id, s.name, COUNT(t.id) AS templates "
+            "FROM course_students cs JOIN students s ON s.id = cs.student_id "
+            "LEFT JOIN templates t ON t.student_id = s.id "
+            "WHERE cs.course_id = ? GROUP BY s.id ORDER BY s.name",
+            (course_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@router.post("/courses/{course_id}/students", status_code=201)
+def add_to_course(course_id: int, payload: RosterIn):
+    conn = db.connect()
+    try:
+        if not conn.execute("SELECT id FROM courses WHERE id = ?", (course_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="course not found")
+        if not conn.execute("SELECT id FROM students WHERE id = ?", (payload.student_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="student not found")
+        conn.execute(
+            "INSERT OR IGNORE INTO course_students(course_id, student_id, created_at) VALUES (?, ?, ?)",
+            (course_id, payload.student_id, db.now()),
+        )
+        db.audit(conn, "roster.add", f"course={course_id} student={payload.student_id}")
+        conn.commit()
+        return {"course_id": course_id, "student_id": payload.student_id}
+    finally:
+        conn.close()
+
+
+@router.delete("/courses/{course_id}/students/{student_id}")
+def remove_from_course(course_id: int, student_id: int):
+    conn = db.connect()
+    try:
+        removed = conn.execute(
+            "DELETE FROM course_students WHERE course_id = ? AND student_id = ?",
+            (course_id, student_id),
+        ).rowcount
+        if not removed:
+            raise HTTPException(status_code=404, detail="student is not on this roster")
+        db.audit(conn, "roster.remove", f"course={course_id} student={student_id}")
+        conn.commit()
+        return {"removed": removed}
+    finally:
+        conn.close()
+
+
 @router.get("/sessions")
 def list_sessions(course_id: Optional[int] = None):
     conn = db.connect()
     try:
         sql = (
             "SELECT s.*, c.code AS course_code, c.title AS course_title, "
-            "(SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id) AS marks "
+            "(SELECT COUNT(*) FROM attendance a WHERE a.session_id = s.id) AS marks, "
+            "(SELECT COUNT(*) FROM course_students cs WHERE cs.course_id = s.course_id) AS roster "
             "FROM sessions s JOIN courses c ON c.id = s.course_id"
         )
         params = ()
@@ -232,6 +340,146 @@ def create_session(payload: SessionIn):
     try:
         session_id = db.ensure_session(conn, payload.course_id, payload.date, payload.start_time, payload.room)
         return {"id": session_id}
+    finally:
+        conn.close()
+
+
+class RosterStateIn(BaseModel):
+    state: str  # present | absent | clear
+
+
+def _session_or_404(conn, session_id):
+    session = conn.execute(
+        "SELECT s.*, c.code, c.title AS course_title FROM sessions s "
+        "JOIN courses c ON c.id = s.course_id WHERE s.id = ?",
+        (session_id,),
+    ).fetchone()
+    if not session:
+        raise HTTPException(status_code=404, detail="session not found")
+    return session
+
+
+@router.get("/sessions/{session_id}/roster")
+def session_roster(session_id: int):
+    conn = db.connect()
+    try:
+        session = _session_or_404(conn, session_id)
+        rows = conn.execute(
+            "SELECT s.id, s.name, "
+            "(SELECT COUNT(*) FROM templates t WHERE t.student_id = s.id) AS templates, "
+            "a.id AS mark_id, a.status, a.confidence, a.source, a.marked_at "
+            "FROM course_students cs JOIN students s ON s.id = cs.student_id "
+            "LEFT JOIN attendance a ON a.student_id = s.id AND a.session_id = ? "
+            "WHERE cs.course_id = ? ORDER BY s.name",
+            (session_id, session["course_id"]),
+        ).fetchall()
+        roster = []
+        for row in rows:
+            entry = dict(row)
+            entry["state"] = "absent" if row["mark_id"] is None else row["status"]
+            roster.append(entry)
+        present = sum(1 for row in roster if row["state"] != "absent")
+        return {
+            "session_id": session_id,
+            "course_id": session["course_id"],
+            "course_code": session["code"],
+            "course_title": session["course_title"],
+            "date": session["date"],
+            "start_time": session["start_time"],
+            "roster": roster,
+            "present": present,
+            "absent": len(roster) - present,
+        }
+    finally:
+        conn.close()
+
+
+@router.put("/sessions/{session_id}/attendance/{student_id}")
+def set_roster_state(session_id: int, student_id: int, payload: RosterStateIn):
+    if payload.state not in {"present", "absent", "clear"}:
+        raise HTTPException(status_code=400, detail="state must be present, absent or clear")
+    conn = db.connect()
+    try:
+        session = _session_or_404(conn, session_id)
+        enrolled = conn.execute(
+            "SELECT 1 FROM course_students WHERE course_id = ? AND student_id = ?",
+            (session["course_id"], student_id),
+        ).fetchone()
+        if not enrolled:
+            raise HTTPException(status_code=400, detail="student is not on this course roster")
+
+        existing = conn.execute(
+            "SELECT id, status FROM attendance WHERE student_id = ? AND session_id = ?",
+            (student_id, session_id),
+        ).fetchone()
+
+        if payload.state == "clear":
+            if existing:
+                conn.execute("DELETE FROM attendance WHERE id = ?", (existing["id"],))
+        elif payload.state == "absent":
+            if existing:
+                conn.execute(
+                    "UPDATE attendance SET status = 'absent', source = 'manual entry' WHERE id = ?",
+                    (existing["id"],),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
+                    "VALUES (?, ?, ?, ?, 0.0, 'absent', 'manual entry', ?)",
+                    (student_id, session["code"], session["date"], db.now(), session_id),
+                )
+        else:  # present
+            if existing:
+                if existing["status"] == "absent":
+                    conn.execute(
+                        "UPDATE attendance SET status = 'manual', confidence = 1.0, "
+                        "source = 'manual entry', marked_at = ? WHERE id = ?",
+                        (db.now(), existing["id"]),
+                    )
+            else:
+                conn.execute(
+                    "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
+                    "VALUES (?, ?, ?, ?, 1.0, 'manual', 'manual entry', ?)",
+                    (student_id, session["code"], session["date"], db.now(), session_id),
+                )
+
+        db.audit(
+            conn, "attendance.set",
+            f"session={session_id} student={student_id} state={payload.state}",
+        )
+        conn.commit()
+        return {"session_id": session_id, "student_id": student_id, "state": payload.state}
+    finally:
+        conn.close()
+
+
+@router.delete("/sessions/{session_id}/attendance")
+def clear_session_marks(session_id: int):
+    conn = db.connect()
+    try:
+        _session_or_404(conn, session_id)
+        removed = conn.execute(
+            "DELETE FROM attendance WHERE session_id = ?", (session_id,)
+        ).rowcount
+        db.audit(conn, "attendance.clear", f"session={session_id} removed={removed}")
+        conn.commit()
+        return {"session_id": session_id, "removed": removed}
+    finally:
+        conn.close()
+
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: int):
+    conn = db.connect()
+    try:
+        _session_or_404(conn, session_id)
+        marks = conn.execute(
+            "DELETE FROM attendance WHERE session_id = ?", (session_id,)
+        ).rowcount
+        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        db.audit(conn, "session.delete", f"session={session_id} marks={marks}")
+        conn.commit()
+        return {"deleted": session_id, "marks_removed": marks}
     finally:
         conn.close()
 
@@ -258,7 +506,7 @@ async def mark(
         if not session:
             raise HTTPException(status_code=404, detail="session not found")
 
-        names, ids, vectors = _load_templates(conn)
+        names, ids, vectors = _load_templates(conn, session["course_id"])
         recognizer = create_recognizer()
 
         marked, duplicates = [], []
@@ -368,6 +616,12 @@ def manual_mark(payload: ManualMarkIn):
         ).fetchone()
         if not student:
             raise HTTPException(status_code=404, detail="student not found")
+        enrolled = conn.execute(
+            "SELECT 1 FROM course_students WHERE course_id = ? AND student_id = ?",
+            (session["course_id"], payload.student_id),
+        ).fetchone()
+        if not enrolled:
+            raise HTTPException(status_code=400, detail="student is not on this course roster")
         try:
             mark_id = conn.execute(
                 "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "

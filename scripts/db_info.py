@@ -12,7 +12,10 @@ conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 
 print(f"database: {DB_PATH}\n")
-for table in ("students", "templates", "courses", "sessions", "attendance", "audit_log", "meta"):
+for table in (
+    "students", "templates", "courses", "course_students", "sessions",
+    "attendance", "audit_log", "meta",
+):
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
     ).fetchone()

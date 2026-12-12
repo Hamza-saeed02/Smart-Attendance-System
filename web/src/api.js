@@ -26,9 +26,18 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request('/api/health'),
-  students: () => request('/api/students'),
+  students: (courseId) =>
+    request(`/api/students${courseId ? `?course_id=${courseId}` : ''}`),
   createStudent: (form) => request('/api/students', { method: 'POST', body: form }),
   deleteStudent: (id) => request(`/api/students/${id}`, { method: 'DELETE' }),
+  addToCourse: (courseId, studentId) =>
+    request(`/api/courses/${courseId}/students`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_id: studentId }),
+    }),
+  removeFromCourse: (courseId, studentId) =>
+    request(`/api/courses/${courseId}/students/${studentId}`, { method: 'DELETE' }),
   courses: () => request('/api/courses'),
   createCourse: (payload) =>
     request('/api/courses', {
@@ -44,6 +53,16 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  deleteSession: (id) => request(`/api/sessions/${id}`, { method: 'DELETE' }),
+  roster: (sessionId) => request(`/api/sessions/${sessionId}/roster`),
+  setRosterState: (sessionId, studentId, state) =>
+    request(`/api/sessions/${sessionId}/attendance/${studentId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    }),
+  clearSessionMarks: (sessionId) =>
+    request(`/api/sessions/${sessionId}/attendance`, { method: 'DELETE' }),
   mark: (form) => request('/api/mark', { method: 'POST', body: form }),
   attendance: ({ sessionId, course } = {}) => {
     const params = new URLSearchParams()

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, BookOpen, CalendarPlus, Plus } from 'lucide-react'
+import { ArrowUpRight, CalendarPlus, Eraser, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import { useToast } from '../components/Toast'
 import { Empty, SectionNote, Spinner } from '../components/ui'
@@ -11,6 +11,7 @@ export default function Sessions() {
   const [sessions, setSessions] = useState([])
   const [loading, setLoading] = useState(true)
   const [courseForm, setCourseForm] = useState({ code: '', title: '', teacher: '' })
+  const [courseOpen, setCourseOpen] = useState(false)
   const [sessionForm, setSessionForm] = useState({
     course_id: '',
     date: new Date().toISOString().slice(0, 10),
@@ -46,9 +47,11 @@ export default function Sessions() {
     }
     setBusy('course')
     try {
-      await api.createCourse(courseForm)
-      push(`Course ${courseForm.code.toUpperCase()} created`)
+      const created = await api.createCourse(courseForm)
+      push(`Course ${courseForm.code.toUpperCase()} created and selected for the new session`)
       setCourseForm({ code: '', title: '', teacher: '' })
+      setCourseOpen(false)
+      setSessionForm((current) => ({ ...current, course_id: String(created.id) }))
       load()
     } catch (err) {
       push(err.message, 'error')
@@ -80,6 +83,34 @@ export default function Sessions() {
     }
   }
 
+  async function clearMarks(session) {
+    const confirmed = window.confirm(
+      `Clear all ${session.marks} attendance entries in ${session.course_code} ${session.date}? The session and roster stay.`,
+    )
+    if (!confirmed) return
+    try {
+      const data = await api.clearSessionMarks(session.id)
+      push(`${data.removed} entr${data.removed === 1 ? 'y' : 'ies'} cleared`)
+      load()
+    } catch (err) {
+      push(err.message, 'error')
+    }
+  }
+
+  async function removeSession(session) {
+    const confirmed = window.confirm(
+      `Delete the ${session.course_code} session on ${session.date} ${session.start_time ?? ''}? This also removes its ${session.marks} attendance entries. This cannot be undone.`,
+    )
+    if (!confirmed) return
+    try {
+      const data = await api.deleteSession(session.id)
+      push(`Session deleted · ${data.marks_removed} entr${data.marks_removed === 1 ? 'y' : 'ies'} removed`)
+      load()
+    } catch (err) {
+      push(err.message, 'error')
+    }
+  }
+
   if (loading) {
     return (
       <div className="card p-6">
@@ -104,6 +135,7 @@ export default function Sessions() {
               <th className="th">Code</th>
               <th className="th">Title</th>
               <th className="th">Teacher</th>
+              <th className="th">Students</th>
               <th className="th text-right">Sessions</th>
             </tr>
           </thead>
@@ -113,6 +145,9 @@ export default function Sessions() {
                 <td className="td font-medium">{course.code}</td>
                 <td className="td">{course.title}</td>
                 <td className="td text-xs text-muted">{course.teacher || '—'}</td>
+                <td className="td">
+                  <span className="badge-slate">{course.students}</span>
+                </td>
                 <td className="td text-right">
                   <span className="badge-slate">{course.sessions}</span>
                 </td>
@@ -146,6 +181,7 @@ export default function Sessions() {
                   <th className="th">Start</th>
                   <th className="th">Room</th>
                   <th className="th">Marks</th>
+                  <th className="th">Roster</th>
                   <th className="th text-right">Actions</th>
                 </tr>
               </thead>
@@ -162,13 +198,32 @@ export default function Sessions() {
                     <td className="td">
                       <span className="badge-slate">{session.marks}</span>
                     </td>
-                    <td className="td text-right">
-                      <Link
-                        to={`/mark?session=${session.id}`}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700"
-                      >
-                        Mark <ArrowUpRight className="h-3 w-3" />
-                      </Link>
+                    <td className="td">
+                      <span className="badge-slate">{session.roster}</span>
+                    </td>
+                    <td className="td">
+                      <div className="flex items-center justify-end gap-1">
+                        <Link
+                          to={`/mark?session=${session.id}`}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 hover:text-brand-700"
+                        >
+                          Mark <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                        <button
+                          onClick={() => clearMarks(session)}
+                          title="Clear attendance entries (keep session)"
+                          className="flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-amber-50 hover:text-amber-700"
+                        >
+                          <Eraser className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => removeSession(session)}
+                          title="Delete session and its entries"
+                          className="flex h-7 w-7 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -181,51 +236,16 @@ export default function Sessions() {
           <section className="card">
             <div className="card-head">
               <div>
-                <h2 className="card-title">New course</h2>
-                <p className="card-sub">e.g. AI · Artificial Intelligence</p>
-              </div>
-              <BookOpen className="h-4 w-4 text-slate-400" />
-            </div>
-            <form onSubmit={addCourse} className="space-y-3 px-5 py-4">
-              <div>
-                <label className="label">Code</label>
-                <input
-                  value={courseForm.code}
-                  onChange={(event) => setCourseForm({ ...courseForm, code: event.target.value })}
-                  placeholder="AI"
-                  className="field uppercase"
-                />
-              </div>
-              <div>
-                <label className="label">Title</label>
-                <input
-                  value={courseForm.title}
-                  onChange={(event) => setCourseForm({ ...courseForm, title: event.target.value })}
-                  placeholder="Artificial Intelligence"
-                  className="field"
-                />
-              </div>
-              <div>
-                <label className="label">Teacher</label>
-                <input
-                  value={courseForm.teacher}
-                  onChange={(event) => setCourseForm({ ...courseForm, teacher: event.target.value })}
-                  placeholder="Instructor name"
-                  className="field"
-                />
-              </div>
-              <button disabled={busy === 'course'} className="btn-ghost w-full">
-                <Plus className="h-4 w-4" /> {busy === 'course' ? 'Creating…' : 'Add course'}
-              </button>
-            </form>
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <div>
                 <h2 className="card-title">New session</h2>
                 <p className="card-sub">Date + time identify the register</p>
               </div>
+              <button
+                type="button"
+                onClick={() => setCourseOpen((open) => !open)}
+                className="btn-ghost btn-sm"
+              >
+                <Plus className="h-3.5 w-3.5" /> New course
+              </button>
             </div>
             <form onSubmit={addSession} className="space-y-3 px-5 py-4">
               <div>
@@ -244,7 +264,55 @@ export default function Sessions() {
                     </option>
                   ))}
                 </select>
+                {courses.find((course) => String(course.id) === sessionForm.course_id)?.students ===
+                0 ? (
+                  <p className="mt-1 text-[11px] leading-snug text-amber-700">
+                    This course has no roster yet. Add students on the Students page, or create the
+                    session and use Manual mode.
+                  </p>
+                ) : null}
               </div>
+
+              {courseOpen ? (
+                <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                    Create a course
+                  </p>
+                  <input
+                    value={courseForm.code}
+                    onChange={(event) =>
+                      setCourseForm({ ...courseForm, code: event.target.value })
+                    }
+                    placeholder="Code, e.g. DAA"
+                    className="field text-xs uppercase"
+                  />
+                  <input
+                    value={courseForm.title}
+                    onChange={(event) =>
+                      setCourseForm({ ...courseForm, title: event.target.value })
+                    }
+                    placeholder="Title, e.g. Design and Analysis of Algorithms"
+                    className="field text-xs"
+                  />
+                  <input
+                    value={courseForm.teacher}
+                    onChange={(event) =>
+                      setCourseForm({ ...courseForm, teacher: event.target.value })
+                    }
+                    placeholder="Instructor (optional)"
+                    className="field text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCourse}
+                    disabled={busy === 'course'}
+                    className="btn-ghost btn-sm w-full"
+                  >
+                    {busy === 'course' ? 'Creating…' : 'Add course and select it'}
+                  </button>
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="label">Date</label>

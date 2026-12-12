@@ -30,10 +30,15 @@ connected."
 
 ## 1:15 — Students (45 s)
 
-Open **Students**. Show the table and the template counts. Do **not** delete a
-real student.
-Say: "Enrollment takes 3–15 photos; we store embeddings, and deleting removes
-templates while keeping the register under an anonymised name."
+Open **Students**. Show the table, the per-course chips and template counts. Do
+**not** delete a real student.
+Say: "Enrollment takes 3–15 photos and is tied to a course. Photos are optional:
+a student who does not want their picture used is added manual-only, gets no
+template, and is marked by hand. The Add to course menu puts an existing student
+on another course's roster."
+Point at **Courses & sessions**: "Each course has its own roster. Recognition only
+compares faces from the selected course, so someone from another class is
+reported as unknown here."
 
 ## 2:00 — Mark a class photo (2 min)
 
@@ -50,6 +55,12 @@ Expected: 9 faces over 2 photos, 5 marked, 4 already marked, 0 unknown; a chip
 per photo to switch the annotated image; table with confidence badges. Read one
 badge aloud ("0.958 — green").
 
+Then switch to **Manual**. Say: "The whole roster is listed. Present and Absent
+write a register entry; the bin clears one entry; Clear entries starts the session
+fresh. Add student to this class works with or without photos." Click one Absent
+and one Present, then clear that one entry. Do not clear the whole session before
+the CSV demo.
+
 ## 4:00 — Duplicate protection (30 s)
 
 Upload the same photo again → **0 marked, 5 already marked**.
@@ -65,7 +76,7 @@ miss a student rather than mark the wrong one. The teacher can add them manually
 
 Open **Review**. Show the amber `review` entries (0.48–0.55 band).
 Accept one, show the toast. Then use **Manual entry**: pick the session and a
-student, press **Mark present**.
+student (only that course's roster is listed), press **Mark present**.
 Say: "Every review decision and manual mark is written to the audit log."
 
 ## 6:30 — Evaluation (1 min)
@@ -112,7 +123,7 @@ Close:
 |---|---|
 | Browser camera denied | Use the **upload frames** option with 8 frames from `runs/spoof_images/` (all spoof) |
 | Liveness page errors 501 | Restart uvicorn — `scripts/liveness.py` is imported at request time |
-| Mark fails with "no enrolled students" | `python scripts/enroll.py` then retry |
+| Mark fails with "no face photos enrolled in this course" | Add students to that course on Students, or mark manually |
 | UI is stale after code edits | `npm --prefix web run build`, restart uvicorn |
 | Port 8000 busy | `uvicorn server.app:app --port 8001` and open that port |
 | Demo photo already marked | Create a new session on Courses & sessions, then mark |

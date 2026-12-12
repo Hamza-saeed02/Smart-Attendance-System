@@ -13,7 +13,7 @@ export default function Review() {
   const { push } = useToast()
   const [rows, setRows] = useState([])
   const [sessions, setSessions] = useState([])
-  const [students, setStudents] = useState([])
+  const [roster, setRoster] = useState(null)
   const [filter, setFilter] = useState('review')
   const [sessionFilter, setSessionFilter] = useState('')
   const [loading, setLoading] = useState(true)
@@ -22,14 +22,13 @@ export default function Review() {
 
   const load = useCallback(() => {
     setLoading(true)
-    Promise.all([api.attendance(), api.sessions(), api.students()])
-      .then(([attendance, sessionData, studentData]) => {
+    Promise.all([api.attendance(), api.sessions()])
+      .then(([attendance, sessionData]) => {
         setRows(attendance)
         setSessions(sessionData)
-        setStudents(studentData)
         setManual((current) => ({
+          ...current,
           session_id: current.session_id || (sessionData[0] ? String(sessionData[0].id) : ''),
-          student_id: current.student_id || (studentData[0] ? String(studentData[0].id) : ''),
         }))
       })
       .catch((err) => push(err.message, 'error'))
@@ -39,6 +38,43 @@ export default function Review() {
   useEffect(() => {
     load()
   }, [load])
+
+  useEffect(() => {
+    if (!manual.session_id) {
+      setRoster(null)
+      return
+    }
+    let active = true
+    api
+      .roster(manual.session_id)
+      .then((data) => {
+        if (!active) return
+        setRoster(data)
+        setManual((current) => ({
+          ...current,
+          student_id:
+            data.roster.some(
+              (student) => String(student.id) === current.student_id && !student.mark_id,
+            )
+              ? current.student_id
+              : data.roster.find((student) => !student.mark_id)
+                ? String(data.roster.find((student) => !student.mark_id).id)
+                : '',
+        }))
+      })
+      .catch((err) => {
+        if (active) {
+          setRoster(null)
+          push(err.message, 'error')
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [manual.session_id, push])
+
+  const manualStudents = roster?.roster ?? []
+  const unmarkedStudents = manualStudents.filter((student) => !student.mark_id)
 
   const visible = useMemo(
     () =>
@@ -236,16 +272,33 @@ export default function Review() {
                 value={manual.student_id}
                 onChange={(event) => setManual({ ...manual, student_id: event.target.value })}
                 className="field"
+                disabled={!manualStudents.length}
               >
-                <option value="">Select student</option>
-                {students.map((student) => (
-                  <option key={student.id} value={student.id}>
+                <option value="">
+                  {unmarkedStudents.length ? 'Select student' : 'Everyone is already marked'}
+                </option>
+                {manualStudents.map((student) => (
+                  <option key={student.id} value={student.id} disabled={Boolean(student.mark_id)}>
                     {student.name}
+                    {student.mark_id ? ' · already marked' : ''}
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-[11px] text-muted">
+                Only students on {roster?.course_code ?? 'this course'}&apos;s roster are listed.
+              </p>
+              {roster && manualStudents.length > 0 && unmarkedStudents.length === 0 ? (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Everyone on this roster is already marked for this session. Change a mark in
+                  Mark attendance.
+                </p>
+              ) : null}
             </div>
-            <button onClick={addManual} disabled={busy} className="btn-primary w-full">
+            <button
+              onClick={addManual}
+              disabled={busy || !manual.student_id}
+              className="btn-primary w-full"
+            >
               <UserPlus className="h-4 w-4" /> {busy ? 'Saving…' : 'Mark present'}
             </button>
             <p className="text-[11px] leading-relaxed text-muted">

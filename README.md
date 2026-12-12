@@ -8,12 +8,19 @@ Assignment 4 — Complex Computing Problem, BSCS 5, Bahria University.
 
 ## What it does
 
-- Enroll students from 3–15 photos each (embeddings only, never raw faces)
+- Enroll students into a course from 3–15 photos each (embeddings only, never
+  raw faces), or add them manual-only with no photos
+- Each course has its own roster: recognition only compares students on that
+  roster, so a student enrolled in another subject is reported as unknown
 - Upload one or more class photos → every face is detected, matched and marked;
   photos can be removed from the queue before marking
+- Manual class register: every student on the roster is listed and can be marked
+  present or absent with one click; entries can be cleared individually or for
+  the whole session
 - Scores below 0.48 are reported as unknown, 0.48–0.55 are marked but flagged
-- Teacher review queue with accept / reject / manual entry
-- Courses and sessions, per-session CSV export
+- Teacher review queue with accept / reject / manual entry (roster-scoped)
+- Courses and sessions, inline new-course creation, per-session CSV export;
+  sessions can be cleared or deleted for a fresh start
 - Passive texture liveness check + active blink challenge (webcam burst)
 - Evaluation page with EER, ROC/DET plots and a threshold explorer
 
@@ -104,6 +111,10 @@ classroom_detector_dataset/   optional YOLO-format detector data (not used in th
   a template.
 - Only embeddings (`templates.vector`) are stored. Source photos stay in
   `dataset/` and never enter the database.
+- Photos are optional at enrollment. A manual-only student has no templates and
+  is never matched by the face pipeline; they appear only in the class register.
+- A student's templates are shared across courses, but matching is restricted to
+  the selected course's roster (`course_students`).
 - Delete a student in the UI: templates are removed, attendance history is kept
   under an anonymised name and the action is written to `audit_log`.
 - `.gitignore` excludes `dataset/`, `models/`, `runs/`, `web/node_modules/`.
