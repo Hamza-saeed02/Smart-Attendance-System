@@ -9,7 +9,8 @@ Assignment 4 — Complex Computing Problem, BSCS 5, Bahria University.
 ## What it does
 
 - Enroll students from 3–15 photos each (embeddings only, never raw faces)
-- Upload a class photo → every face is detected, matched and marked
+- Upload one or more class photos → every face is detected, matched and marked;
+  photos can be removed from the queue before marking
 - Scores below 0.48 are reported as unknown, 0.48–0.55 are marked but flagged
 - Teacher review queue with accept / reject / manual entry
 - Courses and sessions, per-session CSV export
@@ -52,7 +53,7 @@ Open <http://127.0.0.1:8000>.
 ## Reproduce from raw data
 
 ```bash
-# 1. database + schema (safe to re-run)
+# 1. database + schema (safe to re-run; seeds AI, DAA, OS, CA, TA)
 python scripts/init_db.py
 
 # 2. enrollment: dataset/<student>/*.jpg -> attendance.db

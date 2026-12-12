@@ -101,7 +101,14 @@ same day then collided — caught by the API smoke test (second session marked
 sessions, mark, attendance (list/patch/manual/csv), metrics, figures, liveness.
 
 **UI** (`web/`): Dashboard, Mark, Review, Students, Courses & sessions, Liveness,
-Evaluation. Confidence badges: green ≥0.60, amber 0.48–0.60, red unknown.
+Evaluation. Mark accepts a queue of photos (add, remove, clear) and returns one
+annotated frame per photo. Confidence badges: green ≥0.60, amber 0.48–0.60, red
+unknown.
+
+**Courses** are seeded on `init_db.py`: AI, DAA (Design and Analysis of
+Algorithms), OS (Operating Systems), CA (Computer Architecture), TA (Theory of
+Automata). The Courses & sessions page lists them; the New session form picks
+any of them.
 
 ---
 
@@ -123,6 +130,11 @@ Evaluation. Confidence badges: green ≥0.60, amber 0.48–0.60, red unknown.
    at the cutoff.
 7. **Liveness B (active).** 8-frame burst; eye-band frame differences; peak/median
    ratio ≥ 1.8 → live. The UI captures the burst from the webcam.
+8. **Batch marking.** `/api/mark` accepts one `file` (CLI) or many `files` (UI).
+   One request loops the photos, writes each unique student once, and returns a
+   per-photo annotated frame plus totals. Duplicate protection is the same
+   `(student_id, session_id)` constraint, so a student appearing in two photos is
+   marked once and reported as a duplicate in the second.
 
 ---
 
@@ -218,12 +230,13 @@ gap in the evaluation; see `BLOCKED.md`.
 
 ### 5.7 System / UI verification
 
-- `python scripts/smoke_api.py` — 14/14 checks: mark group photo (5 faces, 5
-  marked), repeat upload (0 new, 5 duplicates), stranger photo (12 faces, 0
-  marked, 8 unknown), CSV header, metrics (48 thresholds, EER 0), passive
-  liveness (live, 0.870), blink replay (spoof, 0.0), temporary enrollment and
-  delete (templates removed, count restored to 34), manual mark and its duplicate
-  rejection (409).
+- `python scripts/smoke_api.py` — 16/16 checks: mark group photo (5 faces, 5
+  marked), repeat upload (0 new, 5 duplicates), two-photo batch (9 faces, 5
+  marked, 4 duplicates, one annotated frame per photo), stranger photo (12
+  faces, 0 marked, 8 unknown), CSV header, metrics (48 thresholds, EER 0),
+  passive liveness (live, 0.870), blink replay (spoof, 0.0), temporary
+  enrollment and delete (templates removed, count restored to 34), manual mark
+  and its duplicate rejection (409).
 - `python scripts/smoke_ui.py` — 11/11 checks: index, hashed bundle, stylesheet,
   six SPA routes.
 - Headless Chrome screenshots of all seven routes at 1600×1100

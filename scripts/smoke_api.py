@@ -114,6 +114,30 @@ def main():
         f"marked={len(second['marked'])} duplicates={len(second['duplicates'])}",
     )
 
+    group_two = os.path.join(ROOT, "dataset", "test", "IMG-20261210-WA0020.jpg")
+    multi_session = post_json(
+        "/api/sessions",
+        {"course_id": 1, "date": "2026-12-12",
+         "start_time": datetime.now().strftime("%H:%M:%S") + "u", "room": "Lab 3"},
+    )
+    multi = post_files(
+        "/api/mark", {"session_id": multi_session["id"]}, "files", [group, group_two]
+    )
+    check(
+        "multi-photo mark",
+        multi["faces"] == 9
+        and len(multi["marked"]) == 5
+        and len(multi["duplicates"]) == 4
+        and len(multi["photos"]) == 2,
+        f"faces={multi['faces']} marked={len(multi['marked'])} "
+        f"duplicates={len(multi['duplicates'])} photos={len(multi['photos'])}",
+    )
+    check(
+        "annotated image per photo",
+        all(len(photo["annotated"]) > 1000 for photo in multi["photos"]),
+        [len(photo["annotated"]) for photo in multi["photos"]],
+    )
+
     strangers = os.path.join(ROOT, "dataset", "test", "IMG-20261210-WA0034.jpg")
     third = post_file("/api/mark", {"session_id": session_id}, "file", strangers)
     check(
@@ -197,7 +221,7 @@ def main():
     # Keep the demo database tidy: remove the two registers this run created.
     # Attendance rows go first (no ON DELETE CASCADE by design).
     conn = sqlite3.connect(os.path.join(ROOT, "attendance.db"))
-    for test_session in (session_id, manual_session["id"]):
+    for test_session in (session_id, manual_session["id"], multi_session["id"]):
         conn.execute("DELETE FROM attendance WHERE session_id = ?", (test_session,))
         conn.execute("DELETE FROM sessions WHERE id = ?", (test_session,))
     conn.execute(

@@ -98,3 +98,21 @@ Append-only log. Newest entries at the bottom.
 Resume here: Definition of Done met except human-only items in BLOCKED.md —
 real spoof/liveness captures, in-browser interaction check, demo recording,
 consent forms, team contribution table.
+## 2026-12-12 — multi-photo marking, course list, enrollment polish
+
+- `server/api.py` /api/mark accepts `file` (old contract) or `files` (UI queue):
+  one request, per-photo annotated frame, totals aggregated; duplicates still
+  enforced by UNIQUE(student_id, session_id).
+- `web/src/pages/Mark.jsx`: photo queue (multi-select, drag-drop, per-photo
+  remove, clear all), per-photo liveness verdicts with spoof photos skipped,
+  thumbnail chips and annotated image per photo.
+- `web/src/pages/Students.jsx`: enrollment list is append-only with a remove
+  button per photo; fixed the stale "folder names" hint.
+- `scripts/db.py`: seeds five courses (AI, DAA, OS, CA, TA) idempotently;
+  applied to the demo DB. `Sessions.jsx` now lists courses with session counts.
+- Verified: build ok (240.8 kB), `smoke_api.py` 16/16 (new two-photo check:
+  9 faces / 5 marked / 4 duplicates / 2 annotated frames), `smoke_ui.py` 11/11.
+- Mark page screenshots: `runs/ui_mark3.png`, `runs/ui_sessions4.png`.
+
+Resume here: human-only items in BLOCKED.md; feature requests from the user are
+implemented and verified.

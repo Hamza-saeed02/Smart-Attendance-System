@@ -7,6 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "attendance.db"
 
+# Seeded on init so a fresh install has the courses used in the demo.
+DEFAULT_COURSES = [
+    ("AI", "Artificial Intelligence"),
+    ("DAA", "Design and Analysis of Algorithms"),
+    ("OS", "Operating Systems"),
+    ("CA", "Computer Architecture"),
+    ("TA", "Theory of Automata"),
+]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
     id         INTEGER PRIMARY KEY,
@@ -149,12 +158,8 @@ def init(path=DB_PATH, seed=True):
     )
 
     if seed:
-        existing = conn.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
-        if existing == 0:
-            conn.execute(
-                "INSERT INTO courses(code, title, teacher, created_at) VALUES (?, ?, ?, ?)",
-                ("AI", "Artificial Intelligence", "Course Instructor", now()),
-            )
+        for code, title in DEFAULT_COURSES:
+            ensure_course(conn, code, title, "Course Instructor")
 
     # Backfill courses/sessions for attendance rows created before P0.
     rows = conn.execute(

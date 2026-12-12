@@ -25,7 +25,7 @@ const NAV = [
 
 const TITLES = {
   '/': ['Dashboard', 'Attendance at a glance'],
-  '/mark': ['Mark attendance', 'Upload a class photo and match faces against enrolled templates'],
+  '/mark': ['Mark attendance', 'Upload one or more class photos and match faces against enrolled templates'],
   '/review': ['Review queue', 'Confirm or correct low-confidence marks'],
   '/students': ['Students', 'Enrollment templates and biometric records'],
   '/sessions': ['Courses & sessions', 'Class register structure'],

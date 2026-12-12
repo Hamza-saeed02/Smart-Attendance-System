@@ -9,7 +9,8 @@ uvicorn server.app:app --port 8000
 ```
 
 Open <http://127.0.0.1:8000>. Keep a terminal in `scripts/` for fallbacks.
-Have ready: `dataset/test/IMG-20261210-WA0015.jpg` (5 students) and
+Have ready: `dataset/test/IMG-20261210-WA0015.jpg` (5 students),
+`IMG-20261210-WA0020.jpg` (4 of the same students) and
 `IMG-20261210-WA0034.jpg` (strangers), a phone with a photo of a face, and the
 permission to use the webcam.
 
@@ -38,13 +39,16 @@ templates while keeping the register under an anonymised name."
 
 1. Open **Mark attendance**.
 2. Pick the newest `AI` session (or create one first on Courses & sessions).
-3. Drag `IMG-20261210-WA0015.jpg` into the upload zone.
-4. Press **Mark attendance**.
+3. Drag **both** `IMG-20261210-WA0015.jpg` and `IMG-20261210-WA0020.jpg` into the
+   upload zone (multiple files are queued; the X removes a wrong one).
+4. Press **Mark 2 photos**.
 5. While it processes: "detection runs at three image scales, then each face
-   becomes a 128-d vector and is compared by cosine similarity."
+   becomes a 128-d vector and is compared by cosine similarity. The second photo
+   re-shows four of the same students, so they come back as duplicates."
 
-Expected: 5 faces, 5 marked, 0 duplicates, 0 unknown; annotated image and table
-with confidence badges. Read one badge aloud ("0.958 — green").
+Expected: 9 faces over 2 photos, 5 marked, 4 already marked, 0 unknown; a chip
+per photo to switch the annotated image; table with confidence badges. Read one
+badge aloud ("0.958 — green").
 
 ## 4:00 — Duplicate protection (30 s)
 

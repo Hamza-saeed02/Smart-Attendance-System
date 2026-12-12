@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ImagePlus, Trash2, UserPlus, Users } from 'lucide-react'
+import { ImagePlus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { api } from '../api'
 import { useToast } from '../components/Toast'
 import { Empty, Modal, Spinner } from '../components/ui'
@@ -177,7 +177,7 @@ export default function Students() {
                 autoFocus
               />
               <p className="mt-1 text-[11px] text-muted">
-                Lowercase ids keep folder names and database rows consistent.
+                Lowercase, no spaces — this becomes the student id in the register.
               </p>
             </div>
 
@@ -200,13 +200,35 @@ export default function Students() {
                 accept="image/*"
                 multiple
                 className="hidden"
-                onChange={(event) => setFiles(Array.from(event.target.files || []))}
+                onChange={(event) => {
+                  const picked = Array.from(event.target.files || [])
+                  const seen = new Set(files.map((file) => `${file.name}:${file.size}:${file.lastModified}`))
+                  const fresh = picked.filter(
+                    (file) => !seen.has(`${file.name}:${file.size}:${file.lastModified}`),
+                  )
+                  if (fresh.length) setFiles([...files, ...fresh])
+                  event.target.value = ''
+                }}
               />
               {files.length ? (
-                <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto scrollbar-thin text-[11px] text-muted">
-                  {files.map((file) => (
-                    <li key={file.name} className="truncate">
-                      {file.name} · {(file.size / 1024).toFixed(0)} KB
+                <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto scrollbar-thin">
+                  {files.map((file, index) => (
+                    <li
+                      key={`${file.name}-${index}`}
+                      className="flex items-center gap-2 rounded border border-line bg-white px-2 py-1 text-[11px]"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-slate-600">
+                        {file.name} · {(file.size / 1024).toFixed(0)} KB
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFiles(files.filter((_, position) => position !== index))}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Remove ${file.name}`}
+                        title="Remove photo"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </li>
                   ))}
                 </ul>

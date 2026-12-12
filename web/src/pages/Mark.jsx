@@ -15,18 +15,21 @@ import { api } from '../api'
 import { useToast } from '../components/Toast'
 import { Confidence, Empty, SectionNote, Spinner, StatusBadge } from '../components/ui'
 
+const fileKey = (file) => `${file.name}:${file.size}:${file.lastModified}`
+
 export default function Mark() {
   const [params] = useSearchParams()
   const { push } = useToast()
   const inputRef = useRef(null)
+  const queueRef = useRef([])
 
   const [sessions, setSessions] = useState([])
   const [sessionId, setSessionId] = useState(params.get('session') || '')
-  const [file, setFile] = useState(null)
-  const [preview, setPreview] = useState('')
+  const [queue, setQueue] = useState([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState('')
   const [result, setResult] = useState(null)
+  const [selectedPhoto, setSelectedPhoto] = useState(0)
   const [liveness, setLiveness] = useState(null)
   const [checkLiveness, setCheckLiveness] = useState(false)
   const [error, setError] = useState('')
@@ -43,30 +46,58 @@ export default function Mark() {
   }, [])
 
   useEffect(() => {
-    if (!file) {
-      setPreview('')
-      return undefined
-    }
-    const url = URL.createObjectURL(file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
+    queueRef.current = queue
+  }, [queue])
+
+  useEffect(
+    () => () => {
+      queueRef.current.forEach((item) => URL.revokeObjectURL(item.url))
+    },
+    [],
+  )
 
   const session = useMemo(
     () => sessions.find((item) => String(item.id) === String(sessionId)),
     [sessions, sessionId],
   )
 
-  function pickFile(next) {
-    if (!next) return
-    if (!next.type.startsWith('image/')) {
-      push('That file is not an image', 'error')
+  function addFiles(list) {
+    const picked = Array.from(list || []).filter((file) => file.type.startsWith('image/'))
+    if (!picked.length) {
+      push('Those files are not images', 'error')
       return
     }
-    setFile(next)
+    const seen = new Set(queue.map((item) => fileKey(item.file)))
+    const fresh = picked
+      .filter((file) => !seen.has(fileKey(file)))
+      .map((file) => ({
+        id: `${fileKey(file)}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        url: URL.createObjectURL(file),
+      }))
+    if (!fresh.length) {
+      push('Those photos are already in the list', 'error')
+      return
+    }
+    setQueue([...queue, ...fresh])
     setResult(null)
     setLiveness(null)
     setError('')
+  }
+
+  function removeFile(id) {
+    const item = queue.find((entry) => entry.id === id)
+    if (item) URL.revokeObjectURL(item.url)
+    setQueue(queue.filter((entry) => entry.id !== id))
+    setResult(null)
+    setLiveness(null)
+  }
+
+  function clearFiles() {
+    queue.forEach((item) => URL.revokeObjectURL(item.url))
+    setQueue([])
+    setResult(null)
+    setLiveness(null)
   }
 
   async function runMark() {
@@ -74,44 +105,57 @@ export default function Mark() {
       push('Create a session first', 'error')
       return
     }
-    if (!file) {
-      push('Choose a class photo', 'error')
+    if (!queue.length) {
+      push('Choose at least one class photo', 'error')
       return
     }
 
     setBusy('marking')
     setError('')
     setResult(null)
+    setSelectedPhoto(0)
 
     try {
+      let allowed = queue
       if (checkLiveness) {
-        const form = new FormData()
-        form.append('files', file)
+        const verdicts = []
         try {
-          const verdict = await api.liveness(form)
-          setLiveness(verdict)
-          if (verdict.verdict === 'spoof') {
-            push(`Liveness rejected the photo (${verdict.verdict}, score ${verdict.score}).`, 'error')
+          for (const item of queue) {
+            const form = new FormData()
+            form.append('files', item.file)
+            const verdict = await api.liveness(form)
+            verdicts.push({ name: item.file.name, ...verdict })
+          }
+          setLiveness(verdicts)
+          allowed = queue.filter((_, index) => verdicts[index].verdict !== 'spoof')
+          const skipped = queue.length - allowed.length
+          if (!allowed.length) {
+            push('Every photo was flagged as spoof — nothing was marked.', 'error')
             setBusy('')
             return
+          }
+          if (skipped) {
+            push(`${skipped} photo(s) skipped: liveness flagged them as spoof.`, 'error')
           }
         } catch (liveError) {
           if (!/501|not installed/i.test(liveError.message)) throw liveError
           push('Liveness module not available — marking without it.', 'error')
+          setLiveness(null)
         }
       }
 
       const form = new FormData()
       form.append('session_id', sessionId)
-      form.append('file', file)
+      allowed.forEach((item) => form.append('files', item.file))
       const data = await api.mark(form)
       setResult(data)
+      setSelectedPhoto(Math.max(0, (data.photos?.length ?? 1) - 1))
       if (data.marked.length) {
         push(`${data.marked.length} student(s) marked present`)
       } else if (data.duplicates.length) {
-        push('Everyone in this photo is already marked')
+        push('Everyone in these photos is already marked')
       } else {
-        push('No enrolled student recognised in this photo', 'error')
+        push('No enrolled student recognised in these photos', 'error')
       }
     } catch (err) {
       setError(err.message)
@@ -123,6 +167,9 @@ export default function Mark() {
 
   const markedRows = result?.marked ?? []
   const duplicateRows = result?.duplicates ?? []
+  const photos = result?.photos ?? []
+  const activePhoto = photos[selectedPhoto]
+  const annotated = activePhoto?.annotated ?? result?.annotated
 
   return (
     <div className="grid grid-cols-5 gap-6">
@@ -169,9 +216,14 @@ export default function Mark() {
         <section className="card">
           <div className="card-head">
             <div>
-              <h2 className="card-title">2 · Upload class photo</h2>
-              <p className="card-sub">JPG or PNG · faces should be at least 60 px wide</p>
+              <h2 className="card-title">2 · Upload class photos</h2>
+              <p className="card-sub">Add one or more · faces should be at least 60 px wide</p>
             </div>
+            {queue.length ? (
+              <button onClick={clearFiles} className="btn-ghost btn-sm">
+                Clear all
+              </button>
+            ) : null}
           </div>
           <div className="px-5 py-4">
             <div
@@ -183,10 +235,10 @@ export default function Mark() {
               onDrop={(event) => {
                 event.preventDefault()
                 setDragging(false)
-                pickFile(event.dataTransfer.files?.[0])
+                addFiles(event.dataTransfer.files)
               }}
               onClick={() => inputRef.current?.click()}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors ${
                 dragging ? 'border-brand-500 bg-brand-50' : 'border-line bg-canvas/50 hover:bg-canvas'
               }`}
             >
@@ -194,38 +246,57 @@ export default function Mark() {
                 <ImageUp className="h-4.5 w-4.5 text-brand-500" />
               </div>
               <p className="text-[13px] font-medium text-ink">
-                Drop a photo here, or click to browse
+                Drop photos here, or click to browse
               </p>
-              <p className="text-[11px] text-muted">The photo is sent to the local API only</p>
+              <p className="text-[11px] text-muted">
+                JPG or PNG · multiple files allowed · sent to the local API only
+              </p>
               <input
                 ref={inputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
-                onChange={(event) => pickFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  addFiles(event.target.files)
+                  event.target.value = ''
+                }}
               />
             </div>
 
-            {preview ? (
+            {queue.length ? (
               <div className="mt-4">
-                <div className="relative overflow-hidden rounded-lg border border-line">
-                  <img src={preview} alt="Selected class" className="max-h-56 w-full object-cover" />
-                  <button
-                    onClick={() => {
-                      setFile(null)
-                      setResult(null)
-                      setLiveness(null)
-                    }}
-                    className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-slate-600 shadow hover:text-red-600"
-                    aria-label="Remove photo"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <p className="mt-2 flex items-center gap-1.5 truncate text-[11px] text-muted">
-                  <FileImage className="h-3 w-3 shrink-0" />
-                  {file.name} · {(file.size / 1024).toFixed(0)} KB
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">
+                  {queue.length} photo{queue.length === 1 ? '' : 's'} queued
                 </p>
+                <ul className="space-y-2">
+                  {queue.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center gap-3 rounded-lg border border-line bg-white p-2"
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.file.name}
+                        className="h-12 w-16 shrink-0 rounded object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[12px] font-medium text-ink">{item.file.name}</p>
+                        <p className="text-[11px] text-muted">
+                          {(item.file.size / 1024).toFixed(0)} KB
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => removeFile(item.id)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Remove ${item.file.name}`}
+                        title="Remove photo"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 
@@ -239,17 +310,28 @@ export default function Mark() {
               <span className="text-[12px] leading-snug text-slate-600">
                 Run liveness check first
                 <span className="block text-[11px] text-muted">
-                  Rejects printed photos and replayed screens before marking.
+                  Checks every photo; those flagged as spoof are skipped.
                 </span>
               </span>
             </label>
 
-            <button onClick={runMark} disabled={busy === 'marking' || !file} className="btn-primary mt-4 w-full">
+            <button
+              onClick={runMark}
+              disabled={busy === 'marking' || !queue.length}
+              className="btn-primary mt-4 w-full"
+            >
               {busy === 'marking' ? (
-                <Spinner label="Detecting and matching faces…" />
+                <Spinner
+                  label={
+                    queue.length > 1
+                      ? `Detecting and matching ${queue.length} photos…`
+                      : 'Detecting and matching faces…'
+                  }
+                />
               ) : (
                 <>
-                  <ScanFace className="h-4 w-4" /> Mark attendance
+                  <ScanFace className="h-4 w-4" />
+                  {queue.length > 1 ? `Mark ${queue.length} photos` : 'Mark attendance'}
                 </>
               )}
             </button>
@@ -262,23 +344,28 @@ export default function Mark() {
           </div>
         </section>
 
-        {liveness ? (
+        {liveness?.length ? (
           <section className="card p-4">
-            <div className="flex items-center gap-2">
-              {liveness.verdict === 'live' ? (
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              ) : (
-                <ShieldAlert className="h-4 w-4 text-red-600" />
-              )}
-              <p className="text-[13px] font-medium">
-                Liveness: {liveness.verdict}
-                <span className="ml-2 font-mono text-xs text-muted">
-                  score {Number(liveness.score).toFixed(3)}
-                </span>
-              </p>
-            </div>
-            <p className="mt-1 text-[11px] text-muted">
-              Strategy: {liveness.strategy} · {liveness.detail}
+            <p className="text-[13px] font-medium">Liveness check</p>
+            <ul className="mt-2 space-y-1.5">
+              {liveness.map((item) => (
+                <li key={item.name} className="flex items-start gap-2 text-[11px]">
+                  {item.verdict === 'live' ? (
+                    <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-slate-700">{item.name}</span>
+                    <span className="text-muted">
+                      {item.verdict} · score {Number(item.score).toFixed(3)} · {item.strategy}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-muted">
+              Liveness is a signal, not a guarantee. Spoof-flagged photos are not marked.
             </p>
           </section>
         ) : null}
@@ -300,7 +387,7 @@ export default function Mark() {
         {!result ? (
           <Empty
             title="No photo processed yet"
-            hint="Upload a class photo and press Mark attendance. Results appear here with an annotated image."
+            hint="Add class photos and press Mark attendance. Results appear here with an annotated image per photo."
             icon={ScanFace}
           />
         ) : (
@@ -319,10 +406,38 @@ export default function Mark() {
               ))}
             </div>
 
-            {result.annotated ? (
-              <div className="mt-4 overflow-hidden rounded-lg border border-line bg-slate-900">
+            {photos.length > 1 ? (
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {photos.map((photo, index) => (
+                  <button
+                    key={`${photo.name}-${index}`}
+                    onClick={() => setSelectedPhoto(index)}
+                    className={`max-w-[14rem] truncate rounded-full border px-3 py-1 text-[11px] transition-colors ${
+                      index === selectedPhoto
+                        ? 'border-brand-500 bg-brand-50 text-brand-700'
+                        : 'border-line bg-white text-slate-600 hover:bg-canvas'
+                    }`}
+                    title={photo.name}
+                  >
+                    {photo.name} · {photo.faces} faces
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {activePhoto ? (
+              <p className="mt-3 flex items-center gap-1.5 truncate text-[11px] text-muted">
+                <FileImage className="h-3 w-3 shrink-0" />
+                {activePhoto.name} · {activePhoto.faces} faces ·{' '}
+                {activePhoto.marked.length} new · {activePhoto.duplicates.length} already marked ·{' '}
+                {activePhoto.unknown} unknown
+              </p>
+            ) : null}
+
+            {annotated ? (
+              <div className="mt-3 overflow-hidden rounded-lg border border-line bg-slate-900">
                 <img
-                  src={`data:image/jpeg;base64,${result.annotated}`}
+                  src={`data:image/jpeg;base64,${annotated}`}
                   alt="Annotated recognition result"
                   className="w-full"
                 />
@@ -339,8 +454,8 @@ export default function Mark() {
                   </tr>
                 </thead>
                 <tbody>
-                  {markedRows.map((row) => (
-                    <tr key={`m-${row.student}`} className="border-t border-line">
+                  {markedRows.map((row, index) => (
+                    <tr key={`m-${row.student}-${row.photo}-${index}`} className="border-t border-line">
                       <td className="td capitalize">{row.student}</td>
                       <td className="td">
                         <Confidence value={row.confidence} />
@@ -350,8 +465,11 @@ export default function Mark() {
                       </td>
                     </tr>
                   ))}
-                  {duplicateRows.map((row) => (
-                    <tr key={`d-${row.student}`} className="border-t border-line bg-canvas/30">
+                  {duplicateRows.map((row, index) => (
+                    <tr
+                      key={`d-${row.student}-${row.photo}-${index}`}
+                      className="border-t border-line bg-canvas/30"
+                    >
                       <td className="td capitalize">{row.student}</td>
                       <td className="td">
                         <Confidence value={row.confidence} />
@@ -373,7 +491,7 @@ export default function Mark() {
                   {markedRows.length === 0 && duplicateRows.length === 0 && result.unknown === 0 ? (
                     <tr>
                       <td colSpan={3} className="td text-center text-muted">
-                        No faces detected in this photo.
+                        No faces detected in these photos.
                       </td>
                     </tr>
                   ) : null}

@@ -239,7 +239,16 @@ def create_session(payload: SessionIn):
 # ---------------------------------------------------------------- marking
 
 @router.post("/mark")
-async def mark(session_id: int = Form(...), file: UploadFile = File(...)):
+async def mark(
+    session_id: int = Form(...),
+    file: Optional[UploadFile] = File(None),
+    files: List[UploadFile] = File(default=[]),
+):
+    # `file` keeps the single-photo API/CLI contract; the UI posts `files`.
+    uploads = ([file] if file is not None else []) + list(files or [])
+    if not uploads:
+        raise HTTPException(status_code=422, detail="no photo uploaded")
+
     conn = db.connect()
     try:
         session = conn.execute(
@@ -251,42 +260,68 @@ async def mark(session_id: int = Form(...), file: UploadFile = File(...)):
 
         names, ids, vectors = _load_templates(conn)
         recognizer = create_recognizer()
-        image = _decode(await file.read())
-        faces = detect_faces(image, score=0.85, min_size=20)
 
-        marked, duplicates, unknown, results = [], [], 0, []
-        for face in faces:
-            vector = embed_face(recognizer, image, face)
-            sims = vectors @ vector
-            best = int(np.argmax(sims))
-            name, score = names[best], float(sims[best])
-            if score < ACCEPT:
-                unknown += 1
-                results.append(("unknown", score))
-                continue
+        marked, duplicates = [], []
+        unknown_total, faces_total = 0, 0
+        photos = []
 
-            status = "review" if score < ACCEPT + REVIEW_BAND else "ok"
-            results.append((name, score))
-            try:
-                conn.execute(
-                    "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (ids[name], session["code"], session["date"], db.now(), round(score, 4),
-                     status, file.filename, session_id),
-                )
-                marked.append({"student": name, "confidence": round(score, 4), "status": status})
-            except sqlite3.IntegrityError:
-                duplicates.append({"student": name, "confidence": round(score, 4)})
+        for upload in uploads:
+            image = _decode(await upload.read())
+            faces = detect_faces(image, score=0.85, min_size=20)
+            faces_total += len(faces)
 
-        db.audit(conn, "attendance.mark", f"session={session_id} marked={len(marked)} unknown={unknown}")
+            photo_marked, photo_duplicates = [], []
+            unknown, results = 0, []
+            for face in faces:
+                vector = embed_face(recognizer, image, face)
+                sims = vectors @ vector
+                best = int(np.argmax(sims))
+                name, score = names[best], float(sims[best])
+                if score < ACCEPT:
+                    unknown += 1
+                    results.append(("unknown", score))
+                    continue
+
+                status = "review" if score < ACCEPT + REVIEW_BAND else "ok"
+                results.append((name, score))
+                row = {"student": name, "confidence": round(score, 4), "photo": upload.filename}
+                try:
+                    conn.execute(
+                        "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (ids[name], session["code"], session["date"], db.now(), round(score, 4),
+                         status, upload.filename, session_id),
+                    )
+                    marked.append({**row, "status": status})
+                    photo_marked.append({**row, "status": status})
+                except sqlite3.IntegrityError:
+                    duplicates.append(row)
+                    photo_duplicates.append(row)
+
+            unknown_total += unknown
+            photos.append({
+                "name": upload.filename,
+                "faces": len(faces),
+                "marked": photo_marked,
+                "duplicates": photo_duplicates,
+                "unknown": unknown,
+                "annotated": _annotate(image, faces, results),
+            })
+
+        db.audit(
+            conn, "attendance.mark",
+            f"session={session_id} photos={len(uploads)} marked={len(marked)} unknown={unknown_total}",
+        )
         conn.commit()
 
         return {
-            "faces": len(faces),
+            "faces": faces_total,
             "marked": marked,
             "duplicates": duplicates,
-            "unknown": unknown,
-            "annotated": _annotate(image, faces, results),
+            "unknown": unknown_total,
+            "photos": photos,
+            # Most recent annotated frame; the UI can show any entry in `photos`.
+            "annotated": photos[-1]["annotated"],
         }
     finally:
         conn.close()

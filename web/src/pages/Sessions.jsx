@@ -90,6 +90,38 @@ export default function Sessions() {
 
   return (
     <div className="space-y-6">
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">Courses</h2>
+            <p className="card-sub">Enroll students once; each course reuses the same templates</p>
+          </div>
+          <span className="badge-slate">{courses.length} total</span>
+        </div>
+        <table className="w-full border-collapse">
+          <thead className="bg-canvas/60">
+            <tr>
+              <th className="th">Code</th>
+              <th className="th">Title</th>
+              <th className="th">Teacher</th>
+              <th className="th text-right">Sessions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {courses.map((course) => (
+              <tr key={course.id} className="border-t border-line">
+                <td className="td font-medium">{course.code}</td>
+                <td className="td">{course.title}</td>
+                <td className="td text-xs text-muted">{course.teacher || '—'}</td>
+                <td className="td text-right">
+                  <span className="badge-slate">{course.sessions}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
       <div className="grid grid-cols-3 gap-6">
         <section className="card col-span-2">
           <div className="card-head">
