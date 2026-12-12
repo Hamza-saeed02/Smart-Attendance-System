@@ -104,11 +104,12 @@ SCENE_LIST = [
     (
         "09_liveness_print_verdict.png",
         "Spoof attempt: blocked",
-        "Printed-photo sample — all 5 faces rejected as spoof, none marked",
-        "This is the spoof test. The system checks a photo that simulates a printed printout. "
-        "All five faces are judged printed photo suspected, with low real-face scores, and "
-        "none of them would be marked. The same check runs automatically in live camera mode, "
-        "so holding a phone screen or a printout to the camera is blocked and shown to the "
+        "A real printed-photo attack capture (CASIA-FASD) — judged spoof, not marked",
+        "This is the spoof test. The system checks a real printed-photo attack capture from the "
+        "public CASIA-FASD dataset, where printed photos were photographed by a camera. The "
+        "face is judged a printed photo suspected, with a very low real-face score, and it "
+        "would not be marked. The same combined check runs automatically in live camera mode, "
+        "so holding a printout or a phone screen to the camera is blocked and shown to the "
         "teacher, instead of silently marking someone present.",
     ),
     (

@@ -11,7 +11,7 @@
 | Enrollment images | 10+ per person | 3–15 per student, varied pose/light |
 | Test sessions | 3+ | 5 registers sharing 15 test photos |
 | Impostors | 10 people | 8 unknown faces in one group photo |
-| Spoof samples | 100+ | 216 synthetic print/screen/replay faces + live phone test |
+| Spoof samples | 100+ | 750 physical CASIA-FASD captures in `liveness_data/` + 216 synthetic faces |
 
 ## Where the data lives (local only, never committed)
 
@@ -19,9 +19,10 @@
 - `dataset/test/*.jpg` + `dataset/test/labels.csv` — test photos from the class
   (group photos in classroom/corridor, mixed light) with ground-truth labels.
   Enrollment and test photos are disjoint.
-- `runs/spoof_images/{print,screen,replay}/` — simulated attacks generated from
-  the test photos (blur+JPEG for print, moiré+glare for screen, heavy JPEG for
-  replay). These are simulations, not physical captures.
+- `liveness_data/{real,print,replay}/` — physical attack captures from the
+  CASIA-FASD benchmark (downloaded sample, 250 per class) used to retrain the
+  texture model; plus `real/webcam/` self-made webcam-style versions of our
+  photos. This folder is gitignored (downloaded data).
 - `runs/liveness_samples.csv`, `runs/liveness_summary.csv` — per-sample scores.
 
 ## Ethics

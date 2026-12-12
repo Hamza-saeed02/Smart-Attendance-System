@@ -555,8 +555,12 @@ async def live_frame(
                 if verdict["verdict"] != "live":
                     results.append(("spoof", score))
                     continue
-                streak = _LIVE_STREAK.get((session_id, name), 0) + 1
-                _LIVE_STREAK[(session_id, name)] = streak
+                import time as _time
+
+                now = _time.time()
+                prev_count, prev_ts = _LIVE_STREAK.get((session_id, name), (0, 0.0))
+                streak = (prev_count if now - prev_ts < 60 else 0) + 1
+                _LIVE_STREAK[(session_id, name)] = (streak, now)
                 if streak < 2:
                     pending.append(entry)
                     results.append((name, score))

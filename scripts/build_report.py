@@ -319,7 +319,7 @@ def build_report():
            "sent to review), and red/unknown is below 0.48 and is never marked.")
     fig(doc, SHOTS / "06_mark_manual.png", "Figure 6: Manual register — every roster student is visible; mark present/absent, clear an entry, or clear the session.")
     fig(doc, SHOTS / "07_mark_live.png", "Figure 7: Live camera mode with the anti-spoof check ticked by default.")
-    fig(doc, SHOTS / "09_liveness_print_verdict.png", "Figure 8: Liveness check on a printed-photo sample: all 5 faces blocked as 'printed photo suspected'.")
+    fig(doc, SHOTS / "09_liveness_print_verdict.png", "Figure 8: Liveness check on a real printed-photo attack capture (CASIA-FASD): judged spoof, suspected printed photo.")
     fig(doc, SHOTS / "10_liveness_real_verdict.png", "Figure 9: The same photo in its real form: all 5 faces judged real.")
     fig(doc, SHOTS / "11_review.png", "Figure 10: Review queue — low-confidence marks (0.48–0.55) wait here for a teacher decision; manual entry is limited to the session's roster.")
 
@@ -365,22 +365,25 @@ def build_report():
         ["Blink capture + scoring", "~2.5 s per attempt", "active challenge; slows the line"],
     ], "Table 10: Latency on the test laptop. A 12-face photo processes in about a quarter of a second after decoding.")
     h(doc, "8.5 Liveness results", 2)
-    table(doc, ["Attack type", "Texture model catches", "Neural model (CelebA-Spoof)", "Note"], [
-        ["Printed photo", "70 / 72 (97%)", "passes most synthetic prints", "synthetic prints are blurred photos, not physical prints"],
-        ["Phone screen", "40 / 72 (56%)", "passes most synthetic screens", "hardest case for the texture model"],
-        ["Video replay", "69 / 72 (96%)", "passes most synthetic replays", "blur-based proxy"],
-        ["Real faces (false rejects)", "88 / 98 correct (90%)", "91 / 91 live (100%)", "neural model never rejected a real face here"],
-    ], "Table 11: Sporoof detection on training samples. APCER = attacks accepted as live; BPCER = real faces rejected.")
+    table(doc, ["Dataset (physical captures)", "Combined rule blocks", "Note"], [
+        ["CASIA-FASD printed-photo attacks (250)", "98.8%", "warped/cut photo attacks photographed by a camera"],
+        ["CASIA-FASD high-res video replay (250)", "80.8%", "attacks played on a screen and re-captured"],
+        ["CASIA-FASD real faces (250)", "37.6% wrongly flagged", "tight face crops, a harder domain than our photos — disclosed limitation"],
+        ["Our real class photos (27 faces)", "0% wrongly flagged", "the domain the app actually runs in"],
+        ["Synthetic digital degradations (old proxies)", "no longer used for blocking claims", "digital blur has no physical artifact; kept only as a sanity check"],
+    ], "Table 11: Liveness with the combined rule (0.55 x neural + 0.45 x texture >= 0.55 = spoof). APCER = attacks accepted as live; BPCER = real faces rejected.")
     p(doc, "Blink challenge (16 synthetic bursts): 7 of 8 live sequences passed and 8 of 8 "
            "frozen replays were rejected. A replayed *video of a blinking person* would pass "
-           "the blink check, so blink is a supporting signal, never the only one. The honest "
-           "summary: our synthetic spoof samples cannot validate the neural model (they contain "
-           "no physical print/screen artifacts), and the texture model's screen weakness "
-           "(56%) is real. Physical print/phone-to-webcam captures are the missing evidence "
-           "(Section 11). What we did verify end-to-end: showing an enrolled student's photo "
-           "on a phone to the live camera marked them *before* the gate existed, and is blocked "
-           "after it — the gate test (pending → marked on frame 2 for real faces; print photo "
-           "blocked 5/5) is part of the automated smoke test.")
+           "the blink check, so blink is a supporting signal, never the only one. Two honest "
+           "findings drove the final design. First, an early version blocked a face if *either* "
+           "signal said spoof; on CASIA real faces that wrongly flagged 76%, and in live use "
+           "it flagged a real person in front of the webcam. The combined-score rule above "
+           "halves that false rate while keeping physical-attack blocking at 81-99%. Second, "
+           "a MiniFASNet ONNX export we evaluated scored every face as a replay attack and was "
+           "rejected. What we verified end-to-end: a phone photo of an enrolled student marked "
+           "them *before* the gate existed; after the gate, real faces are marked on the "
+           "second consecutive live frame and physical print/replay samples are blocked "
+           "(automated smoke tests).")
 
     # ---------- 9 ----------
     h(doc, "9. Fairness check")

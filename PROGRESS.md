@@ -205,3 +205,25 @@ implemented and verified.
   blocked-spoof scene). Verified duration/streams/audio levels.
 - Human still to do: fill names/roll numbers + contributions, sign/print
   consent forms, optional real phone-to-webcam capture for the demo.
+
+## 2026-12-12 — spoof fix: CASIA-FASD physical data + combined ensemble
+
+- User report: real face in front of webcam was flagged spoof; a phone photo
+  of hamza was recognised. Diagnosis with real data: downloaded CASIA-FASD
+  (250 real / 250 print / 250 HR-replay frames into gitignored liveness_data/)
+  plus webcam-simulated versions of our own photos; retrained texture model
+  on 1,150 faces (was 314 synthetic-only).
+- Measured: either-or rule false-flagged 76% of CASIA reals; combined rule
+  (0.55*neural + 0.45*texture >= 0.55) false-flags 37.6% of CASIA reals
+  (tight crops, harder domain) and 0% of our real photos, while blocking
+  CASIA print 98.8% and replay 80.8%. `check_photo` now returns the combined
+  score with both sub-scores.
+- Synthetic digital print proxies are no longer used as blocking evidence
+  (they carry no physical artifact; the neural model passes them).
+- Fixed streak leak: SQLite reuses session ids after deletion, so streaks
+  now expire after 60 s idle.
+- Rebuilt screenshots (CASIA warped-photo attack blocked, score 0.025),
+  report liveness section, and demo video scene/narration.
+- Verified: smoke_api 24/24 (incl. live pending->marked and CASIA print
+  photo-check spoof); physical CASIA samples via API: print comb 0.975
+  spoof, replay 0.613 spoof, real 0.271 live.

@@ -31,7 +31,7 @@ print("shot session", sid)
 
 group1 = str(ROOT / "dataset/test/IMG-20261210-WA0015.jpg")
 group2 = str(ROOT / "dataset/test/IMG-20261210-WA0020.jpg")
-print_photo = str(ROOT / "runs/spoof_images/print/IMG-20261210-WA0015.jpg")
+print_photo = sorted((ROOT / "liveness_data" / "print").glob("*.jpg"))[0]
 
 
 def shot(page, name):
@@ -58,10 +58,10 @@ with sync_playwright() as pw:
     page.goto(BASE + f"/mark?mode=live&session={sid}", wait_until="networkidle"); shot(page, "07_mark_live.png")
 
     page.goto(BASE + "/liveness", wait_until="networkidle"); shot(page, "08_liveness.png")
-    page.set_input_files("input[type='file']", print_photo)
+    page.set_input_files("input[type='file']", str(print_photo))
     page.wait_for_timeout(600)
     page.get_by_role("button", name="Check photo").click()
-    page.get_by_text("Printed photo suspected").wait_for(timeout=30000)
+    page.get_by_text("spoof").first.wait_for(timeout=30000)
     page.wait_for_timeout(1000); shot(page, "09_liveness_print_verdict.png")
 
     page.goto(BASE + "/liveness", wait_until="networkidle")

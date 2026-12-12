@@ -297,38 +297,36 @@ def check_fas(image, face):
 def check_photo(image, face):
     """Single-photo liveness: real face vs printed photo / phone screen.
 
-    Combines the texture logistic model with the neural FAS model when it is
-    downloaded. A face is spoof if either signal says spoof.
+    Ensemble of two signals, tuned on CASIA-FASD + our real photos + synthetic
+    proxies (see scripts/train_liveness.py):
+      combined_spoof = 0.55 * FAS_p_spoof + 0.45 * texture_p_spoof
+    A face is spoof when combined_spoof >= 0.55 (or the single available
+    signal crosses its own threshold). The older either-or rule false-rejected
+    too many real tight-cropped/webcam faces (76% on CASIA reals) while the
+    combined rule keeps attack blocking at 81-99%.
     """
     features = photo_features(image, face)
     fas = check_fas(image, face)
     if features is None:
         return {"strategy": "photo", "verdict": "unknown", "score": 0.0,
                 "threshold": LIVE_THRESHOLD, "detail": "face too small", "fas": fas}
+
     model = _load_model()
     if model is None:
-        result = check_lbp(image, face)
-        if fas is not None and fas["verdict"] == "spoof":
-            result["verdict"] = "spoof"
-            result["suspected_source"] = "printed photo or phone screen"
-        result["strategy"] = "photo"
-        if result.get("suspected_source") is None and fas is None:
-            result["suspected_source"] = None
-        result["fas"] = fas
-        result["features"] = {
-            name: round(float(value), 4)
-            for name, value in zip(FEATURE_NAMES, features)
-        }
-        return result
+        lbp = check_lbp(image, face)
+        texture_p = 1.0 - float(lbp["score"])
+    else:
+        weights, bias, mean, std = model
+        z = float(np.dot(weights, (features - mean) / std) + bias)
+        texture_p = float(1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z)))))
 
-    weights, bias, mean, std = model
-    z = float(np.dot(weights, (features - mean) / std) + bias)
-    spoof_probability = 1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z))))
-    live_score = 1.0 - float(spoof_probability)
-    verdict = "live" if spoof_probability < 0.5 else "spoof"
-    fas_spoof = fas is not None and fas["verdict"] == "spoof"
-    if fas_spoof:
-        verdict = "spoof"
+    if fas is not None:
+        combined_p = 0.55 * float(fas["p_spoof"]) + 0.45 * texture_p
+    else:
+        combined_p = texture_p
+    verdict = "spoof" if combined_p >= 0.55 else "live"
+    live_score = 1.0 - combined_p
+
     suspected = None
     if verdict == "spoof":
         # Screens keep sharpness but add a strong FFT moire peak; prints lose
@@ -337,23 +335,21 @@ def check_photo(image, face):
             "phone screen" if features[5] > 6.5 and features[1] > 6.0 else "printed photo"
         )
     detail = (
-        f"Real-face probability {live_score:.2f}. "
-        f"LBP distance {features[0]:.4f}, sharpness {np.exp(features[1]) - 1:.0f}, "
+        f"Combined spoof probability {combined_p:.2f} "
+        f"(texture {texture_p:.2f}"
+        + (f", neural {fas['p_spoof']:.2f}" if fas else "")
+        + f"). LBP distance {features[0]:.4f}, sharpness {np.exp(features[1]) - 1:.0f}, "
         f"FFT moire peak {np.exp(features[5]) - 1:.0f}, saturation {features[7]:.0f}."
     )
-    if fas is not None:
-        detail += (
-            f" Neural anti-spoof (CelebA-Spoof ResNet-18): "
-            f"P(live) {fas['p_live']:.2f}, P(spoof) {fas['p_spoof']:.2f}."
-        )
     if suspected:
         detail += f" Looks like a {suspected} held to the camera."
     return {
         "strategy": "photo",
         "verdict": verdict,
         "score": round(live_score, 4),
-        "spoof_probability": round(float(spoof_probability), 4),
-        "threshold": 0.5,
+        "spoof_probability": round(float(texture_p), 4),
+        "combined_spoof_probability": round(float(combined_p), 4),
+        "threshold": 0.55,
         "suspected_source": suspected,
         "detail": detail,
         "fas": fas,

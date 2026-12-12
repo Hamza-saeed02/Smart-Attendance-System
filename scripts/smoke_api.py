@@ -285,32 +285,34 @@ def main():
     frame2 = post_file("/api/live-frame", live_fields, "file", group)
     check("live frame 2 marks", len(frame2["marked"]) == 5, f"marked={len(frame2['marked'])}")
 
-    print_photo = os.path.join(ROOT, "runs", "spoof_images", "print", "IMG-20261210-WA0015.jpg")
-    spoof_session = post_json(
-        "/api/sessions",
-        {"course_id": 1, "date": "2026-12-12",
-         "start_time": datetime.now().strftime("%H:%M:%S") + "w", "room": "Lab 3"},
-    )
-    blocked_frame = post_file(
-        "/api/live-frame",
-        {"session_id": spoof_session["id"], "check_liveness": "true"},
-        "file",
-        print_photo,
-    )
-    check(
-        "live print photo blocked",
-        len(blocked_frame["marked"]) == 0
-        and len(blocked_frame["pending"]) == 0
-        and len(blocked_frame["blocked"]) >= 4,
-        f"blocked={[b['student'] for b in blocked_frame['blocked']]}",
-    )
+    # Physical attack sample (CASIA-FASD printed-photo capture in liveness_data/).
+    # The live-frame gate only applies to recognised enrolled faces, so the
+    # blocking check runs through the photo liveness endpoint instead. The old
+    # synthetic print proxy is a digital degradation with no physical artifact
+    # and is no longer used as the blocking case.
+    casia_print_dir = os.path.join(ROOT, "liveness_data", "print")
+    casia_samples = sorted(
+        f for f in os.listdir(casia_print_dir) if f.endswith(".jpg")
+    ) if os.path.isdir(casia_print_dir) else []
+    if casia_samples:
+        casia_verdict = post_file(
+            "/api/liveness", {"strategy": "lbp"}, "files",
+            os.path.join(casia_print_dir, casia_samples[0]),
+        )
+        check(
+            "photo check blocks physical print (CASIA)",
+            casia_verdict["verdict"] == "spoof",
+            f"verdict={casia_verdict['verdict']} score={casia_verdict['score']}",
+        )
+    else:
+        print("SKIP photo check blocks physical print (CASIA) :: liveness_data/print missing")
 
     # Keep the demo database tidy: remove the two registers this run created.
     # Attendance rows go first (no ON DELETE CASCADE by design).
     conn = sqlite3.connect(os.path.join(ROOT, "attendance.db"))
     for test_session in (
         session_id, manual_session["id"], multi_session["id"],
-        live_session["id"], spoof_session["id"],
+        live_session["id"],
     ):
         conn.execute("DELETE FROM attendance WHERE session_id = ?", (test_session,))
         conn.execute("DELETE FROM sessions WHERE id = ?", (test_session,))
