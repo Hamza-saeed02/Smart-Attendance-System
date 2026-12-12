@@ -25,3 +25,10 @@ Thumbs.db
 # Frontend
 web/node_modules/
 web/dist/
+
+# Generated deliverable intermediates (rebuilt by scripts/build_*.py)
+deliverables/screenshots/
+deliverables/video_work/
+deliverables/video_audio/
+deliverables/video_scenes/
+deliverables/architecture.png

@@ -185,3 +185,23 @@ implemented and verified.
   `smoke_ui.py` 11/11; screenshot `runs/ui_mark_live2.png`.
 - No new model folder was found on this machine despite the user's message
   (searched project, Downloads, Desktop, Documents, E:\BULC\5th).
+
+## 2026-12-12 — assignment deliverables: report, consent form, demo video
+
+- Read the CCP brief (Ass-4 docx): report 12-18 pp, code+README, dataset
+  description + consent template, demo <=10 min incl. live spoof attempt,
+  individual contribution statement.
+- `scripts/build_report.py` -> `deliverables/Attendance_System_Report.docx`
+  (simple wording; stakeholders, threat model, conflicts, dataset honesty
+  table, design, 9 UI screenshots, FAR/FRR/EER + ablation + robustness +
+  latency + APCER/BPCER, fairness note, recommendation "supervised pilot",
+  references, run instructions, contribution-statement appendix) and
+  `deliverables/Consent_Form.docx`.
+- `scripts/capture_screenshots.py` (Playwright + system Chrome): 12 real UI
+  screenshots incl. a live two-photo marking result and print-spoof verdict.
+- `deliverables/DATASET_DESCRIPTION.md`: required-vs-actual table, ethics.
+- `scripts/build_demo_video.py` -> `deliverables/Demo_Video.mp4` (4:45,
+  720p, edge-tts neural narration over real screenshots; includes the
+  blocked-spoof scene). Verified duration/streams/audio levels.
+- Human still to do: fill names/roll numbers + contributions, sign/print
+  consent forms, optional real phone-to-webcam capture for the demo.
