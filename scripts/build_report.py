@@ -142,14 +142,17 @@ def build_report():
     sub.runs[0].font.size = Pt(16)
     p2 = doc.add_paragraph("BSCS 5 · Department of Computer Science\nBahria University, Lahore Campus")
     p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    repo = doc.add_paragraph("Code repository: https://github.com/Hamza-saeed02/Smart-Attendance-System")
+    repo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if repo.runs:
+        repo.runs[0].font.size = Pt(12)
     for _ in range(3):
         doc.add_paragraph()
     for line in [
         "Group Number: ______________________",
-        "Group Member 1 (name / roll no): Hamza Saeed / ______________________",
-        "Group Member 2 (name / roll no): ______________________",
-        "Group Member 3 (name / roll no): ______________________",
-        "Group Member 4 (name / roll no, if any): ______________________",
+        "Group Member 1 (name / roll no): Hamza Saeed / 03-134242-024",
+        "Group Member 2 (name / roll no): Haider Ali / 03-134242-022",
+        "Group Member 3 (name / roll no): Mazin Jamil / 03-13424-038",
         "Date: December 2026",
     ]:
         pp = doc.add_paragraph(line)
@@ -466,17 +469,17 @@ def build_report():
     h(doc, "Appendix B: Individual contribution statement")
     p(doc, "Each member must be able to explain any part of the system in the viva.")
     table(doc, ["Member (name / roll no)", "Main responsibility", "Also helped with", "Signature"], [
-        ["Hamza Saeed / ______________________",
+        ["Hamza Saeed / 03-134242-024",
          "System design and implementation: face detection/recognition pipeline "
          "(YuNet + SFace), threshold calibration, FastAPI backend, database, "
          "React interface, live-camera anti-spoof gate",
          "Report writing, testing, demo", ""],
-        ["______________________ / ______________________",
+        ["Haider Ali / 03-134242-022",
          "Dataset and ethics: collecting enrollment/test photos with consent, "
          "consent-form handling, data cleaning (duplicates, EXIF rotation, "
          "mislabeled crops), enrollment/test split",
          "Testing, report proofreading, demo rehearsal", ""],
-        ["______________________ / ______________________",
+        ["Mazin Jamil / 03-13424-038",
          "Evaluation and security: EER/ROC/DET experiments, robustness and "
          "latency tests, liveness comparison (texture, blink, neural model on "
          "CASIA-FASD), threat model",
