@@ -81,6 +81,9 @@ export default function Mark() {
   const [liveMarked, setLiveMarked] = useState([])
   const [liveAnnotated, setLiveAnnotated] = useState('')
   const [liveStatus, setLiveStatus] = useState('Camera off')
+  const [liveAntiSpoof, setLiveAntiSpoof] = useState(true)
+  const [liveBlocked, setLiveBlocked] = useState([])
+  const [livePending, setLivePending] = useState([])
 
   const loadSessions = useCallback(async () => {
     const [courseData, sessionData] = await Promise.all([api.courses(), api.sessions()])
@@ -174,9 +177,12 @@ export default function Mark() {
       if (!blob) return
       const form = new FormData()
       form.append('session_id', sessionId)
+      form.append('check_liveness', String(liveAntiSpoof))
       form.append('file', new File([blob], 'live.jpg', { type: 'image/jpeg' }))
       const data = await api.liveFrame(form)
       setLiveSeen(data.seen || [])
+      setLiveBlocked(data.blocked || [])
+      setLivePending(data.pending || [])
       setLiveAnnotated(data.annotated || '')
       if (data.marked?.length) {
         setLiveMarked((current) => {
@@ -190,7 +196,8 @@ export default function Mark() {
       }
       setLiveStatus(
         data.faces
-          ? `${data.faces} face(s) in frame · ${data.seen.length} recognised · ${data.unknown} unknown`
+          ? `${data.faces} face(s) in frame · ${data.seen.length} recognised · ` +
+              `${data.pending?.length || 0} confirming · ${data.blocked?.length || 0} blocked as spoof · ${data.unknown} unknown`
           : 'No face in frame — stand in front of the camera',
       )
     } catch (err) {
@@ -808,6 +815,21 @@ export default function Mark() {
                   frame. Only students on this course&apos;s roster can be matched. One frame is
                   checked about every second; a student is marked once per session.
                 </p>
+                <label className="flex items-start gap-2 rounded-lg border border-line px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={liveAntiSpoof}
+                    onChange={(event) => setLiveAntiSpoof(event.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 accent-indigo-600"
+                  />
+                  <span className="text-[12px] leading-snug text-slate-600">
+                    Anti-spoof check
+                    <span className="block text-[11px] text-muted">
+                      Printed photos and phone screens are blocked and never marked. A real face
+                      needs two consecutive live frames (about 2 seconds).
+                    </span>
+                  </span>
+                </label>
                 {liveOn ? (
                   <button onClick={stopLive} className="btn-ghost w-full">
                     <CameraOff className="h-4 w-4" /> Stop camera
@@ -832,6 +854,36 @@ export default function Mark() {
                         </span>
                       ))}
                     </div>
+                  </div>
+                ) : null}
+                {livePending.length ? (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+                      Confirming (one more live frame needed)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {livePending.map((entry, index) => (
+                        <span key={`${entry.student}-${index}`} className="badge-amber">
+                          {entry.student} · {entry.confidence.toFixed(2)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {liveBlocked.length ? (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+                    <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-red-700">
+                      <ShieldAlert className="h-3.5 w-3.5" /> Blocked as spoof — not marked
+                    </p>
+                    <ul className="space-y-1 text-[12px] text-red-800">
+                      {liveBlocked.map((entry, index) => (
+                        <li key={`${entry.student}-${index}`}>
+                          <span className="capitalize">{entry.student}</span>
+                          {entry.suspected_source ? ` · ${entry.suspected_source}` : ''}
+                          {entry.fas ? ` · neural P(spoof) ${entry.fas.p_spoof.toFixed(2)}` : ''}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
                 {liveMarked.length ? (

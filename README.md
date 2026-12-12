@@ -18,7 +18,9 @@ Assignment 4 — Complex Computing Problem, BSCS 5, Bahria University.
   present or absent with one click; entries can be cleared individually or for
   the whole session
 - Live camera attendance: enrolled students appearing in a webcam frame are
-  recognised (roster-scoped) and marked present automatically
+  recognised (roster-scoped) and marked present automatically, behind an
+  anti-spoof gate (texture model + neural FAS; printed photos and phone
+  screens are blocked, a real face needs two consecutive live frames)
 - Scores below 0.48 are reported as unknown, 0.48–0.55 are marked but flagged
 - Teacher review queue with accept / reject / manual entry (roster-scoped)
 - Courses and sessions, inline new-course creation, per-session CSV export;
@@ -32,9 +34,12 @@ Assignment 4 — Complex Computing Problem, BSCS 5, Bahria University.
 
 - Windows / Linux / macOS, CPU only (no GPU, no PyTorch)
 - Python 3.12, Node 18+ (built with Node 24, npm 11)
-- Models (already in `models/`, 39 MB total):
-  - `face_detection_yunet_2023mar.onnx` — OpenCV Zoo
-  - `face_recognition_sface_2021dec.onnx` — OpenCV Zoo
+- Models (already in `models/`, ~62 MB total):
+  - `face_detection_yunet_2023mar.onnx` - OpenCV Zoo
+  - `face_recognition_sface_2021dec.onnx` - OpenCV Zoo
+  - `anti_spoof_resnet18_fp16.onnx` - neural anti-spoof
+    (`python scripts/fetch_fas_model.py`; CelebA-Spoof ResNet-18,
+    non-commercial research licence)
 
 ## Install
 

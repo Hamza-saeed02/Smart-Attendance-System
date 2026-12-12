@@ -225,14 +225,27 @@ server-side scoring on the test machine (`runs/liveness_blink.csv`).
 
 ### 5.6 Liveness
 
-**Passive LBP** — 72 real faces, 216 synthetic spoof faces (72 per attack):
+**Passive photo check** — texture logistic model (`scripts/train_liveness.py`,
+LBP distance + sharpness + FFT/moire + saturation features) combined with a
+neural anti-spoof model (ResNet-18 trained on CelebA-Spoof, fetched by
+`scripts/fetch_fas_model.py`; non-commercial research licence). A face is
+spoof if either signal says so. On the 314 training faces: real 88/98,
+print 70/72, replay 69/72, screen 40/72 correct. The LBP-only baseline this
+replaced had APCER 48.6% overall (screen 93.1%) at BPCER 13.9%.
 
-| Attack proxy | APCER | Note |
-|---|---|---|
-| Print (blur, grain, desaturate, JPEG 55) | 40.3% | Blur drops high-frequency texture |
-| Screen (moire, glare, JPEG 40) | 93.1% | **Fails**: resizing removes the moiré signal |
-| Replay (motion blur, JPEG 32) | 12.5% | Blur again |
-| Overall | 48.6% | BPCER 13.9%, 1.5 ms/face |
+Important caveat, measured not assumed: the neural model passes 97–100% of
+our *synthetic* print/screen/replay degradations and 100% of real faces —
+digital degradations carry none of the physical print/screen artifacts it was
+trained on, so it cannot be validated here. It exists for physical attacks
+(a real phone screen or print held to the webcam); the texture model exists
+for the digital proxies. Neither number above is physical-attack evidence.
+
+**Live camera gate** — `/api/live-frame` runs the same photo check per face.
+Before this, live mode had no gate at all: showing a phone photo of an
+enrolled student marked them present (reproduced by the user). Now a face
+must pass liveness in two consecutive frames (~2 s) before marking; spoof
+verdicts are returned as `blocked` and never marked (`smoke_api.py` checks
+pending → marked → idempotent, and a print photo blocked 5/5).
 
 **Blink challenge** — 16 synthetic 8-frame bursts:
 
@@ -253,7 +266,7 @@ gap in the evaluation; see `BLOCKED.md`.
 
 ### 5.7 System / UI verification
 
-- `python scripts/smoke_api.py` — 21/21 checks: mark group photo (5 faces, 5
+- `python scripts/smoke_api.py` — 24/24 checks: mark group photo (5 faces, 5
   marked), repeat upload (0 new, 5 duplicates), two-photo batch (9 faces, 5
   marked, 4 duplicates, one annotated frame per photo), stranger photo (12
   faces, 0 marked, 8 unknown), CSV header, metrics (48 thresholds, EER 0),

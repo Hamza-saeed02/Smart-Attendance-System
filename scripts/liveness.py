@@ -11,6 +11,12 @@ Strategy A - passive single-photo check (the main check):
     `spoof`, with a heuristic guess of print vs screen. If no trained model
     exists, it falls back to the calibrated LBP distance alone.
 
+When `models/anti_spoof_resnet18_fp16.onnx` is present (ResNet-18 trained on
+CelebA-Spoof, `scripts/fetch_fas_model.py`), it is combined with the texture
+model: a face is `spoof` if either signal says so. The neural model detects
+physical print/screen artifacts; the texture model catches digital
+degradations. Fetch the model with `python scripts/fetch_fas_model.py`.
+
 Strategy B - active blink challenge:
     A still photo or a replayed video cannot blink. We take a short burst of
     frames, crop the eye band of the largest face in each frame, and compare
@@ -38,6 +44,10 @@ import numpy as np
 from common import DATASET_ROOT, ROOT, detect_faces, read_image
 
 RUNS = ROOT / "runs"
+MODELS = ROOT / "models"
+FAS_MODEL_PATH = MODELS / "anti_spoof_resnet18_fp16.onnx"
+FAS_CONFIG_PATH = MODELS / "anti_spoof_resnet18.json"
+FAS_THRESHOLD = 0.3313  # P(spoof) equal-error point on its validation split
 REFERENCE_PATH = RUNS / "lbp_reference.npz"
 MODEL_PATH = RUNS / "liveness_model.npz"
 FEATURE_NAMES = ("lbp_dist", "log_laplacian", "gradient", "fft_hf", "fft_mf",
@@ -189,17 +199,122 @@ def _load_model():
         return None
 
 
+def _fas_crop(image, face, scale=1.6, size=128):
+    """Square crop of side scale*max(w,h) centred on the box, shifted inside."""
+    height, width = image.shape[:2]
+    x, y, w, h = [float(value) for value in face[:4]]
+    side = max(w, h) * scale
+    cx, cy = x + w / 2, y + h / 2
+    x0, y0 = int(cx - side / 2), int(cy - side / 2)
+    x1, y1 = int(cx + side / 2), int(cy + side / 2)
+    if x0 < 0:
+        x1 -= x0
+        x0 = 0
+    if y0 < 0:
+        y1 -= y0
+        y0 = 0
+    if x1 > width:
+        x0 -= x1 - width
+        x1 = width
+    if y1 > height:
+        y0 -= y1 - height
+        y1 = height
+    x0, y0 = max(0, x0), max(0, y0)
+    crop = image[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    crop = cv2.resize(crop, (size, size))
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2RGB) if crop.ndim == 3 else crop
+
+
+_FAS_SESSION = None
+_FAS_TRIED = False
+
+
+def _fas_session():
+    global _FAS_SESSION, _FAS_TRIED
+    if _FAS_TRIED:
+        return _FAS_SESSION
+    _FAS_TRIED = True
+    if not FAS_MODEL_PATH.exists():
+        return None
+    try:
+        import onnxruntime as ort
+
+        _FAS_SESSION = ort.InferenceSession(
+            str(FAS_MODEL_PATH), providers=["CPUExecutionProvider"]
+        )
+    except Exception:
+        try:
+            _FAS_SESSION = cv2.dnn.readNetFromONNX(str(FAS_MODEL_PATH))
+        except Exception:
+            _FAS_SESSION = None
+    return _FAS_SESSION
+
+
+def fas_threshold():
+    try:
+        import json
+
+        with FAS_CONFIG_PATH.open(encoding="utf-8") as fh:
+            return float(json.load(fh).get("threshold", FAS_THRESHOLD))
+    except Exception:
+        return FAS_THRESHOLD
+
+
+def check_fas(image, face):
+    """Neural anti-spoof score (CelebA-Spoof ResNet-18), or None if unavailable.
+
+    Returns dict with p_live/p_spoof; verdict uses the model's EER threshold.
+    """
+    session = _fas_session()
+    if session is None:
+        return None
+    crop = _fas_crop(image, face)
+    if crop is None:
+        return None
+    blob = crop.astype(np.float32)[None]  # NHWC RGB 0-255; graph normalises
+    try:
+        if hasattr(session, "run"):
+            probs = session.run(None, {session.get_inputs()[0].name: blob})[0].ravel()
+        else:
+            session.setInput(blob)
+            probs = session.forward().ravel()
+    except Exception:
+        return None
+    if len(probs) < 2:
+        return None
+    threshold = fas_threshold()
+    return {
+        "model": "resnet18_celeba_spoof",
+        "p_live": round(float(probs[0]), 4),
+        "p_spoof": round(float(probs[1]), 4),
+        "threshold": threshold,
+        "verdict": "spoof" if float(probs[1]) >= threshold else "live",
+    }
+
+
 def check_photo(image, face):
-    """Single-photo liveness: real face vs printed photo / phone screen."""
+    """Single-photo liveness: real face vs printed photo / phone screen.
+
+    Combines the texture logistic model with the neural FAS model when it is
+    downloaded. A face is spoof if either signal says spoof.
+    """
     features = photo_features(image, face)
+    fas = check_fas(image, face)
     if features is None:
         return {"strategy": "photo", "verdict": "unknown", "score": 0.0,
-                "threshold": LIVE_THRESHOLD, "detail": "face too small"}
+                "threshold": LIVE_THRESHOLD, "detail": "face too small", "fas": fas}
     model = _load_model()
     if model is None:
         result = check_lbp(image, face)
+        if fas is not None and fas["verdict"] == "spoof":
+            result["verdict"] = "spoof"
+            result["suspected_source"] = "printed photo or phone screen"
         result["strategy"] = "photo"
-        result["suspected_source"] = None
+        if result.get("suspected_source") is None and fas is None:
+            result["suspected_source"] = None
+        result["fas"] = fas
         result["features"] = {
             name: round(float(value), 4)
             for name, value in zip(FEATURE_NAMES, features)
@@ -211,6 +326,9 @@ def check_photo(image, face):
     spoof_probability = 1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z))))
     live_score = 1.0 - float(spoof_probability)
     verdict = "live" if spoof_probability < 0.5 else "spoof"
+    fas_spoof = fas is not None and fas["verdict"] == "spoof"
+    if fas_spoof:
+        verdict = "spoof"
     suspected = None
     if verdict == "spoof":
         # Screens keep sharpness but add a strong FFT moire peak; prints lose
@@ -223,6 +341,11 @@ def check_photo(image, face):
         f"LBP distance {features[0]:.4f}, sharpness {np.exp(features[1]) - 1:.0f}, "
         f"FFT moire peak {np.exp(features[5]) - 1:.0f}, saturation {features[7]:.0f}."
     )
+    if fas is not None:
+        detail += (
+            f" Neural anti-spoof (CelebA-Spoof ResNet-18): "
+            f"P(live) {fas['p_live']:.2f}, P(spoof) {fas['p_spoof']:.2f}."
+        )
     if suspected:
         detail += f" Looks like a {suspected} held to the camera."
     return {
@@ -233,6 +356,7 @@ def check_photo(image, face):
         "threshold": 0.5,
         "suspected_source": suspected,
         "detail": detail,
+        "fas": fas,
         "features": {
             name: round(float(value), 4)
             for name, value in zip(FEATURE_NAMES, features)

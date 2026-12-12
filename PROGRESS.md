@@ -162,3 +162,26 @@ implemented and verified.
   real photo live 5/5, print photo spoof 0/5); `smoke_api.py` 21/21
   (baseline-relative template count), `smoke_ui.py` 11/11; screenshots
   `runs/ui_liveness3.png`, `runs/ui_mark_live.png`.
+
+## 2026-12-12 — anti-spoof gate on live camera + neural FAS model
+
+- Bug found by user: live camera had NO liveness check - a phone photo of
+  hamza was marked present. Fixed in `/api/live-frame`: `check_liveness`
+  (default on) runs `check_photo` per recognised face; spoof -> `blocked`,
+  never marked; live verdicts need 2 consecutive frames before marking
+  (`pending` on the first). UI shows Confirming + Blocked-as-spoof lists
+  with suspected source and neural P(spoof).
+- Neural model: ResNet-18 on CelebA-Spoof (`models/anti_spoof_resnet18_fp16.onnx`,
+  fetched by `scripts/fetch_fas_model.py`; non-commercial research licence).
+  Combined in `check_photo`: spoof if texture model OR neural model says so.
+  Measured here: real faces 100% live (91/91), synthetic proxies 97-100%
+  live - digital degradations have no physical artifacts, so the neural
+  model cannot be validated on them; it targets real print/screen captures.
+- MiniFASNetV2 ONNX was tried first and rejected: it scored every face
+  (real included) as replay>=0.99 under documented preprocessing.
+- `onnxruntime` added to requirements (FAS inference; cv2.dnn fallback).
+- Verified: gate test 5/5 (pending->marked->already; print blocked 5/5;
+  gate-off control marks); `smoke_api.py` 24/24 incl. 3 live-gate checks,
+  `smoke_ui.py` 11/11; screenshot `runs/ui_mark_live2.png`.
+- No new model folder was found on this machine despite the user's message
+  (searched project, Downloads, Desktop, Documents, E:\BULC\5th).

@@ -270,10 +270,48 @@ def main():
     cleared = delete_json(f"/api/sessions/{manual_session['id']}/attendance")
     check("clear session entries", cleared["removed"] == 1, cleared)
 
+    live_session = post_json(
+        "/api/sessions",
+        {"course_id": 1, "date": "2026-12-12",
+         "start_time": datetime.now().strftime("%H:%M:%S") + "v", "room": "Lab 3"},
+    )
+    live_fields = {"session_id": live_session["id"], "check_liveness": "true"}
+    frame1 = post_file("/api/live-frame", live_fields, "file", group)
+    check(
+        "live frame 1 pending (anti-spoof)",
+        len(frame1["marked"]) == 0 and len(frame1["pending"]) == 5 and len(frame1["blocked"]) == 0,
+        f"marked={len(frame1['marked'])} pending={len(frame1['pending'])} blocked={len(frame1['blocked'])}",
+    )
+    frame2 = post_file("/api/live-frame", live_fields, "file", group)
+    check("live frame 2 marks", len(frame2["marked"]) == 5, f"marked={len(frame2['marked'])}")
+
+    print_photo = os.path.join(ROOT, "runs", "spoof_images", "print", "IMG-20261210-WA0015.jpg")
+    spoof_session = post_json(
+        "/api/sessions",
+        {"course_id": 1, "date": "2026-12-12",
+         "start_time": datetime.now().strftime("%H:%M:%S") + "w", "room": "Lab 3"},
+    )
+    blocked_frame = post_file(
+        "/api/live-frame",
+        {"session_id": spoof_session["id"], "check_liveness": "true"},
+        "file",
+        print_photo,
+    )
+    check(
+        "live print photo blocked",
+        len(blocked_frame["marked"]) == 0
+        and len(blocked_frame["pending"]) == 0
+        and len(blocked_frame["blocked"]) >= 4,
+        f"blocked={[b['student'] for b in blocked_frame['blocked']]}",
+    )
+
     # Keep the demo database tidy: remove the two registers this run created.
     # Attendance rows go first (no ON DELETE CASCADE by design).
     conn = sqlite3.connect(os.path.join(ROOT, "attendance.db"))
-    for test_session in (session_id, manual_session["id"], multi_session["id"]):
+    for test_session in (
+        session_id, manual_session["id"], multi_session["id"],
+        live_session["id"], spoof_session["id"],
+    ):
         conn.execute("DELETE FROM attendance WHERE session_id = ?", (test_session,))
         conn.execute("DELETE FROM sessions WHERE id = ?", (test_session,))
     conn.execute(

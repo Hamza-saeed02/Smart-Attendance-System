@@ -55,7 +55,7 @@ def _annotate(image, faces, results):
     canvas = image.copy()
     for face, (label, score) in zip(faces, results):
         x, y, w, h = [int(v) for v in face[:4]]
-        colour = (34, 139, 34) if label != "unknown" else (60, 60, 200)
+        colour = (34, 139, 34) if label not in ("unknown", "spoof") else (60, 60, 200)
         cv2.rectangle(canvas, (x, y), (x + w, y + h), colour, 3)
         text = f"{label} {score:.2f}"
         cv2.putText(canvas, text, (x, max(y - 10, 22)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
@@ -486,12 +486,24 @@ def delete_session(session_id: int):
 
 # ---------------------------------------------------------------- marking
 
+_LIVE_STREAK = {}
+
+
 @router.post("/live-frame")
-async def live_frame(session_id: int = Form(...), file: UploadFile = File(...)):
+async def live_frame(
+    session_id: int = Form(...),
+    file: UploadFile = File(...),
+    check_liveness: bool = Form(True),
+):
     """One live webcam frame: match roster faces and mark them present.
 
     Called repeatedly by the Mark page while the camera is on. Idempotent per
     session, so a student standing in front of the camera is marked once.
+
+    Anti-spoof gate (default on): each recognised face must pass the photo
+    liveness check (texture model + neural FAS when downloaded) in two
+    consecutive frames before it is marked. Spoof verdicts are returned in
+    `blocked` and never marked.
     """
     image = _decode(await file.read())
     conn = db.connect()
@@ -506,8 +518,16 @@ async def live_frame(session_id: int = Form(...), file: UploadFile = File(...)):
         recognizer = create_recognizer()
         faces = detect_faces(image, score=0.85, min_size=20)
 
-        seen, marked, already = [], [], []
+        liveness_logic = None
+        if check_liveness:
+            try:
+                import liveness as liveness_logic
+            except ImportError:
+                liveness_logic = None
+
+        seen, marked, already, blocked, pending = [], [], [], [], []
         unknown, results = 0, []
+        present_now = set()
         for face in faces:
             vector = embed_face(recognizer, image, face)
             sims = vectors @ vector
@@ -518,9 +538,33 @@ async def live_frame(session_id: int = Form(...), file: UploadFile = File(...)):
                 results.append(("unknown", score))
                 continue
             status = "review" if score < ACCEPT + REVIEW_BAND else "ok"
-            results.append((name, score))
             entry = {"student": name, "confidence": round(score, 4), "status": status}
+
+            if liveness_logic is not None:
+                verdict = liveness_logic.check_photo(image, face)
+                entry["liveness_score"] = verdict.get("score")
+                entry["fas"] = verdict.get("fas")
+                if verdict["verdict"] == "spoof":
+                    _LIVE_STREAK.pop((session_id, name), None)
+                    blocked.append({
+                        **entry,
+                        "suspected_source": verdict.get("suspected_source"),
+                    })
+                    results.append(("spoof", score))
+                    continue
+                if verdict["verdict"] != "live":
+                    results.append(("spoof", score))
+                    continue
+                streak = _LIVE_STREAK.get((session_id, name), 0) + 1
+                _LIVE_STREAK[(session_id, name)] = streak
+                if streak < 2:
+                    pending.append(entry)
+                    results.append((name, score))
+                    continue
+
             seen.append(entry)
+            present_now.add(name)
+            results.append((name, score))
             try:
                 conn.execute(
                     "INSERT INTO attendance(student_id, course, session, marked_at, confidence, status, source, session_id) "
@@ -531,16 +575,26 @@ async def live_frame(session_id: int = Form(...), file: UploadFile = File(...)):
                 marked.append(entry)
             except sqlite3.IntegrityError:
                 already.append(entry)
+
+        # Students who left the frame lose their streak.
+        pending_names = {p["student"] for p in pending}
+        for key in [k for k in _LIVE_STREAK if k[0] == session_id and k[1] not in present_now]:
+            if key[1] not in pending_names:
+                _LIVE_STREAK.pop(key, None)
+
         if marked:
             db.audit(conn, "attendance.live",
-                     f"session={session_id} marked={[m['student'] for m in marked]}")
+                     f"session={session_id} marked={[m['student'] for m in marked]} blocked={[b['student'] for b in blocked]}")
             conn.commit()
         return {
             "faces": len(faces),
             "seen": seen,
             "marked": marked,
             "already": already,
+            "pending": pending,
+            "blocked": blocked,
             "unknown": unknown,
+            "liveness_checked": liveness_logic is not None,
             "annotated": _annotate(image, faces, results),
         }
     finally:
