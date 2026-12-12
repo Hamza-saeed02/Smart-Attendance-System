@@ -468,22 +468,22 @@ def build_report():
     # ---------- appendix B ----------
     h(doc, "Appendix B: Individual contribution statement")
     p(doc, "Each member must be able to explain any part of the system in the viva.")
-    table(doc, ["Member (name / roll no)", "Main responsibility", "Also helped with", "Signature"], [
+    table(doc, ["Member (name / roll no)", "Main responsibility", "Also helped with"], [
         ["Hamza Saeed / 03-134242-024",
          "System design and implementation: face detection/recognition pipeline "
          "(YuNet + SFace), threshold calibration, FastAPI backend, database, "
          "React interface, live-camera anti-spoof gate",
-         "Report writing, testing, demo", ""],
+         "Report writing, testing, demo"],
         ["Haider Ali / 03-134242-022",
          "Dataset and ethics: collecting enrollment/test photos with consent, "
          "consent-form handling, data cleaning (duplicates, EXIF rotation, "
          "mislabeled crops), enrollment/test split",
-         "Testing, report proofreading, demo rehearsal", ""],
+         "Testing, report proofreading, demo rehearsal"],
         ["Mazin Jamil / 03-13424-038",
          "Evaluation and security: EER/ROC/DET experiments, robustness and "
          "latency tests, liveness comparison (texture, blink, neural model on "
          "CASIA-FASD), threat model",
-         "Smoke testing, CSV/export checks, viva preparation", ""],
+         "Smoke testing, CSV/export checks, viva preparation"],
     ], "Table 12: Contribution statement.")
     p(doc, "Joint statement: All members participated in the problem analysis, discussions on "
            "conflicting requirements (accuracy vs speed, security vs convenience, privacy vs "
