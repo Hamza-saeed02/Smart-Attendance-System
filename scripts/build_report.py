@@ -146,7 +146,7 @@ def build_report():
         doc.add_paragraph()
     for line in [
         "Group Number: ______________________",
-        "Group Member 1 (name / roll no): ______________________",
+        "Group Member 1 (name / roll no): Hamza Saeed / ______________________",
         "Group Member 2 (name / roll no): ______________________",
         "Group Member 3 (name / roll no): ______________________",
         "Group Member 4 (name / roll no, if any): ______________________",
@@ -464,17 +464,30 @@ def build_report():
 
     # ---------- appendix B ----------
     h(doc, "Appendix B: Individual contribution statement")
-    p(doc, "Each member must be able to explain any part of the system in the viva. Fill in the "
-           "names and tick/initial the parts each member worked on.")
+    p(doc, "Each member must be able to explain any part of the system in the viva.")
     table(doc, ["Member (name / roll no)", "Main responsibility", "Also helped with", "Signature"], [
-        ["______________________", "e.g. recognition pipeline, calibration", "", ""],
-        ["______________________", "e.g. FastAPI backend, React UI", "", ""],
-        ["______________________", "e.g. evaluation, liveness, report", "", ""],
-        ["______________________", "e.g. dataset, testing, demo", "", ""],
-    ], "Table 12: Contribution statement (to be completed by the group).")
-    p(doc, "Suggested split for a team of three: (1) problem analysis, dataset, consent and "
-           "preprocessing; (2) recognition pipeline, thresholds and evaluation; (3) liveness, "
-           "interface, report and demo. Adjust to match what each member actually did.")
+        ["Hamza Saeed / ______________________",
+         "System design and implementation: face detection/recognition pipeline "
+         "(YuNet + SFace), threshold calibration, FastAPI backend, database, "
+         "React interface, live-camera anti-spoof gate",
+         "Report writing, testing, demo", ""],
+        ["______________________ / ______________________",
+         "Dataset and ethics: collecting enrollment/test photos with consent, "
+         "consent-form handling, data cleaning (duplicates, EXIF rotation, "
+         "mislabeled crops), enrollment/test split",
+         "Testing, report proofreading, demo rehearsal", ""],
+        ["______________________ / ______________________",
+         "Evaluation and security: EER/ROC/DET experiments, robustness and "
+         "latency tests, liveness comparison (texture, blink, neural model on "
+         "CASIA-FASD), threat model",
+         "Smoke testing, CSV/export checks, viva preparation", ""],
+    ], "Table 12: Contribution statement.")
+    p(doc, "Joint statement: All members participated in the problem analysis, discussions on "
+           "conflicting requirements (accuracy vs speed, security vs convenience, privacy vs "
+           "utility), and final testing of the working system. Each member can explain the "
+           "complete pipeline - detection, embedding, cosine matching with threshold 0.48, "
+           "liveness checks, roster-scoped recognition, and database design - and the part "
+           "they personally implemented.")
 
     out = OUT / "Attendance_System_Report.docx"
     doc.save(out)
