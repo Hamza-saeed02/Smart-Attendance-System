@@ -146,6 +146,10 @@ def build_report():
     repo.alignment = WD_ALIGN_PARAGRAPH.CENTER
     if repo.runs:
         repo.runs[0].font.size = Pt(12)
+    demo = doc.add_paragraph("Demo video: https://github.com/Hamza-saeed02/Smart-Attendance-System/blob/main/deliverables/Demo_Video.mp4")
+    demo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if demo.runs:
+        demo.runs[0].font.size = Pt(12)
     for _ in range(3):
         doc.add_paragraph()
     for line in [
